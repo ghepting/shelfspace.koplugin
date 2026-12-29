@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/ghepting/shelfspace.koplugin/compare/v0.15.1...v0.16.0) (2026-12-29)
+
+
+### Features
+
+* Overview and Plugins tabs, with the size of each plugin ([#115](https://github.com/ghepting/shelfspace.koplugin/issues/115)) ([c35fecb](https://github.com/ghepting/shelfspace.koplugin/commit/c35fecbfae39c76596f403e0110ccde910e298d2))
+
 ## [0.15.1](https://github.com/ghepting/shelfspace.koplugin/compare/v0.15.0...v0.15.1) (2026-11-26)
 
 
