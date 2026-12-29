@@ -73,6 +73,9 @@ locked-card locked-card
 delete delete
 koreader-data koreader
 plugins plugins
+plugins-card plugin-card
+plugins-filter plugins-filter
+plugins-manager plugin-management
 clear-several clear-several
 formats-readme formats
 menu menu

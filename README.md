@@ -163,6 +163,10 @@ Anything else is untested. If you try it on another device, please [tell us how 
 | --- | --- | --- |
 | <img src="assets/overview.png" width="260"> | <img src="assets/library.png" width="260"> | <img src="assets/plugins.png" width="260"> |
 
+| Plugin details | Plugin filters | KOReader's plugin management |
+| --- | --- | --- |
+| <img src="assets/plugin-card.png" width="260"> | <img src="assets/plugins-filter.png" width="260"> | <img src="assets/plugin-management.png" width="260"> |
+
 | Search | Select several | File details |
 | --- | --- | --- |
 | <img src="assets/search.png" width="260"> | <img src="assets/select.png" width="260"> | <img src="assets/details.png" width="260"> |

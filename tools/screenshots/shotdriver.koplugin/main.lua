@@ -311,11 +311,23 @@ function Driver:init()
         { nil, function() check("a search is trimmed", S().plugin_view.query == "Reading", S().plugin_view.query) end, 0 },
         { "plugins-none", function() S():setPluginView({ query = "zzzz" }) end, 1 },
         { "plugins-name", function() S():setPluginView({ query = false, sort = "name", descending = false }) end, 1 },
-        { nil, function() S():setPluginView({ sort = "size", descending = true }) P:showPlugin(P.plugins.items[1]) end, 1 },
+        { nil, function()
+            S():setPluginView({ sort = "size", descending = true })
+            -- The card as it reads on a Kobo, not with this run's temporary folder and the time it was made (which would also change every run).
+            local item = setmetatable({
+                path = "/mnt/onboard/.adds/koreader/plugins/samplefonts.koplugin", modified = os.time({ year = 2026, month = 11, day = 3, hour = 9, min = 41 }),
+            }, { __index = P.plugins.items[1] })
+            P:showPlugin(item)
+        end, 1 },
         { "plugins-card", function() end, 1 },
         { "plugins-manager", function()
             require("pluginloader").show_info = false -- no offer to restart KOReader in the middle of the run
             closeDialogs() P:openPluginManager(P.plugins.items[1])
+            local menu = self.ui.menu.menu_container[1] -- without this driver in the picture
+            for i = #menu.item_table, 1, -1 do
+                if menu.item_table[i].text == "ShelfSpace screenshots" then table.remove(menu.item_table, i) end
+            end
+            menu:updateItems(menu.page)
         end, 1 },
         { nil, function()
             local menu = self.ui.menu.menu_container and self.ui.menu.menu_container[1]
