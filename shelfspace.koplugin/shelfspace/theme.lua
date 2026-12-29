@@ -29,15 +29,15 @@ function Theme.get()
         accent = Blitbuffer.COLOR_BLACK, danger = Blitbuffer.COLOR_BLACK, white = Blitbuffer.COLOR_WHITE,
         -- what the chart and the header tiles stand for. The chart's slices run from black to a mid gray, and free space is
         -- the empty part of the ring (white, inside the chart's black outline).
-        brand = Blitbuffer.COLOR_BLACK, koreader_tile = Blitbuffer.COLOR_BLACK, duplicates = Blitbuffer.COLOR_BLACK,
-        books = Blitbuffer.COLOR_BLACK, koreader = Blitbuffer.COLOR_GRAY_5, other = Blitbuffer.COLOR_GRAY_9,
+        brand = Blitbuffer.COLOR_BLACK, koreader_tile = Blitbuffer.COLOR_BLACK, plugins = Blitbuffer.COLOR_BLACK, duplicates = Blitbuffer.COLOR_BLACK,
+        books = Blitbuffer.COLOR_BLACK, plugins_slice = Blitbuffer.COLOR_GRAY_B, koreader = Blitbuffer.COLOR_GRAY_5, other = Blitbuffer.COLOR_GRAY_9,
         free_space = Blitbuffer.COLOR_WHITE,
         -- the tiles beside files in the Library: the file's type is also in its name, so shade only needs to help
         folder = Blitbuffer.COLOR_GRAY_9, book = Blitbuffer.COLOR_BLACK, document = Blitbuffer.COLOR_GRAY_7, fixed = Blitbuffer.COLOR_GRAY_5,
         comic = Blitbuffer.COLOR_GRAY_B, image = Blitbuffer.COLOR_GRAY_D,
         -- what a legend row sits on; white on a gray screen, where a rule between rows does the separating
         tint_books = Blitbuffer.COLOR_WHITE, tint_koreader = Blitbuffer.COLOR_WHITE, tint_other = Blitbuffer.COLOR_WHITE,
-        tint_free = Blitbuffer.COLOR_WHITE, tint_duplicates = Blitbuffer.COLOR_WHITE,
+        tint_free = Blitbuffer.COLOR_WHITE, tint_plugins = Blitbuffer.COLOR_WHITE, tint_duplicates = Blitbuffer.COLOR_WHITE,
         keep = Blitbuffer.COLOR_BLACK, tint_keep = Blitbuffer.COLOR_WHITE, suggest = Blitbuffer.COLOR_BLACK,
         -- the page's title band: white with a rule on a gray screen, indigo on a colour one; and whether rows are tinted
         band = Blitbuffer.COLOR_WHITE, on_band = Blitbuffer.COLOR_BLACK, tinted = false,
@@ -57,6 +57,7 @@ function Theme.get()
     th.duplicates = hex("magenta")
     th.tint_books, th.tint_koreader, th.tint_other = hex("tint_indigo"), hex("tint_teal"), hex("tint_gray")
     th.tint_free, th.tint_duplicates = hex("tint_green"), hex("tint_magenta")
+    th.plugins, th.plugins_slice, th.tint_plugins = hex("orange"), hex("orange"), hex("tint_orange")
     -- The copy that stays is green and the ones that go are the magenta-red, wherever a set of copies is shown.
     th.keep, th.tint_keep, th.suggest = hex("keep"), hex("tint_green"), hex("purple")
     th.book, th.document, th.fixed, th.comic, th.image = hex("indigo"), hex("cyan"), hex("orange"), hex("purple"), hex("olive")

@@ -23,6 +23,8 @@ local Changelog = require("shelfspace/changelog")
 local Details = require("shelfspace/details")
 local Duplicates = require("shelfspace/duplicates")
 local Installer = require("shelfspace/installer")
+local PluginManager = require("shelfspace/pluginmanager")
+local Plugins = require("shelfspace/plugins")
 local ScanCache = require("shelfspace/scancache")
 local Scanner = require("shelfspace/scanner")
 local ShelfScreen = require("shelfspace/screen")
@@ -106,8 +108,10 @@ function ShelfSpace:scan(on_done)
     end
     -- `changed`: whether anything in the library was read from the disk rather than kept from the last scan. When nothing was, the
     -- saved scan already says what this one does and is not written again (on a big library that is megabytes on every open).
+    local plugin_folders, plugin_tree = Plugins.folders(G_reader_settings:readSetting("extra_plugin_paths"), koreader_dir, ffiUtil.realpath), {}
     local function finish(tree, changed)
         self.tree = tree
+        self:findPlugins(tree, plugin_folders, plugin_tree)
         if changed then
             lfs.mkdir(DataStorage:getDataDir() .. "/cache")
             lfs.mkdir(cache_dir)
@@ -132,15 +136,101 @@ function ShelfSpace:scan(on_done)
             end
         end
         local changed = not previous or read > inside
-        if tree[self.koreader_dir] then
-            finish(tree, changed)
-            return
+        -- KOReader's bundled plugins can sit outside both (on Android, or a computer). They are scanned on their own and kept apart from
+        -- the tree, which is only what is in the library and KOReader's data folder.
+        local function plugins(at)
+            local folder = plugin_folders[at]
+            if not folder then return finish(tree, changed) end
+            if tree[folder] then return plugins(at + 1) end
+            Scanner.scan(folder, function(extra)
+                for dir, node in pairs(extra) do plugin_tree[dir] = node end
+                plugins(at + 1)
+            end)
         end
+        if tree[self.koreader_dir] then return plugins(1) end
         Scanner.scan(self.koreader_dir, function(extra)
             for dir, node in pairs(extra) do tree[dir] = node end
-            finish(tree, changed)
+            plugins(1)
         end)
     end, previous)
+end
+
+-- Keeps the plugins and their sizes in self.plugins, for the Plugins tab: worked out once a scan, as it only changes with one.
+function ShelfSpace:findPlugins(tree, folders, plugin_tree)
+    local loader = require("pluginloader")
+    local items, size = Plugins.list({ tree, plugin_tree }, folders, Plugins.known(loader, ffiUtil.realpath), Plugins.builtin(loader),
+        Plugins.links(folders, lfs, ffiUtil.realpath))
+    Plugins.markOff(items, G_reader_settings:readSetting("plugins_disabled"), G_reader_settings:isTrue("plugins_disable_external"))
+    self.plugins = { items = items, size = size, inside = Plugins.inside(items, self.koreader_dir) }
+end
+
+-- The card for one plugin: what it is, what it takes, and where in KOReader it can be turned off or deleted (never here).
+function ShelfSpace:showPlugin(item)
+    local lines = { item.name }
+    if item.description then table.insert(lines, item.description) end
+    local facts = {
+        item.link and T(_("A link to %1, so it takes no space here"), item.link)
+            or T(_("%1 · %2"), T(N_("%1 file", "%1 files", item.files), item.files), util.getFriendlySize(item.size)),
+        item.builtin and _("Built-in plugin: comes with KOReader") or _("User plugin: added to KOReader"),
+        T(_("In: %1"), item.path),
+    }
+    if item.modified then table.insert(facts, T(_("Changed: %1"), os.date("%Y-%m-%d %H:%M", item.modified))) end
+    if item.off then table.insert(facts, _("Turned off in KOReader")) end
+    table.insert(lines, table.concat(facts, "\n"))
+    -- Older KOReaders have the list but not this dialog, and so no way to delete one.
+    local can_delete = not item.builtin and require("pluginloader").showPluginDialog ~= nil
+    table.insert(lines, can_delete and _("KOReader's plugin management can turn it off, or delete it: press and hold it there.")
+        or _("KOReader's plugin management can turn it off."))
+    self:showDialog(function()
+        local dialog
+        local function act(fn)
+            return function()
+                UIManager:close(dialog)
+                fn()
+            end
+        end
+        dialog = ButtonDialog:new {
+            title = table.concat(lines, "\n\n"), title_align = "center",
+            buttons = {
+                { { text = _("Open plugin management"), callback = act(function() self:openPluginManager(item) end) } },
+                { { text = _("Close"), callback = act(function() end) } },
+            },
+        }
+        return dialog
+    end)
+end
+
+-- Opens KOReader's plugin manager over ShelfSpace, where `item` is listed. What is turned off or deleted there shows here once it closes.
+function ShelfSpace:openPluginManager(item)
+    local function state()
+        local out = {}
+        for _i, p in ipairs(self.plugins and self.plugins.items or {}) do
+            out[#out + 1] = lfs.attributes(p.path, "mode") or "gone"
+        end
+        for name, off in pairs(G_reader_settings:readSetting("plugins_disabled") or {}) do
+            if off then out[#out + 1] = name end
+        end
+        table.sort(out)
+        return table.concat(out, "|")
+    end
+    local before = state()
+    local opened = PluginManager.open(self.ui.menu, item.name, function()
+        if not self.screen or self.screen.closed or state() == before then return end
+        self:rescan()
+    end)
+    if not opened then self:notify(_("It is in KOReader's menu: Tools › More tools › Plugin management.")) end
+end
+
+-- Scans again and redraws, behind a message: until it is done there is only half a scan to show.
+function ShelfSpace:rescan()
+    local busy = InfoMessage:new { text = _("Updating…") }
+    UIManager:show(busy)
+    UIManager:nextTick(function()
+        self:scan(function()
+            UIManager:close(busy)
+            self:refresh()
+        end)
+    end)
 end
 
 -- Lets go of the scan once ShelfSpace is closed: on a big library it is megabytes, and KOReader keeps this plugin (and so all it
@@ -151,7 +241,7 @@ end
 -- never forgets one. ShelfSpace asks about every book in the library, for its badges and filters, so on closing it takes back what it
 -- added: the entries there were not there when it opened. KOReader reads any of them again when it next needs it.
 function ShelfSpace:release()
-    self.tree, self.duplicates, self.ignored_duplicates, self.block_cache = nil, nil, nil, {}
+    self.tree, self.plugins, self.duplicates, self.ignored_duplicates, self.block_cache = nil, nil, nil, nil, {}
     local cache, before = BookList.book_info_cache, self.book_info_before
     if type(cache) == "table" and before then
         for path in pairs(cache) do
@@ -161,7 +251,7 @@ function ShelfSpace:release()
     self.book_info_before = nil
 end
 
--- Books = visible top-level entries; "other" is whatever the partition holds beyond that.
+-- Books = visible top-level entries; plugins = all of them, wherever KOReader keeps them; KOReader = the rest of its data folder; "other" is whatever the partition holds beyond that.
 function ShelfSpace:breakdown(usage)
     local books = 0
     for _, e in ipairs(self.tree[self.root].entries) do
@@ -169,8 +259,9 @@ function ShelfSpace:breakdown(usage)
             books = books + e.size
         end
     end
-    local koreader = self.tree[self.koreader_dir].size
-    return { books = books, koreader = koreader, other = math.max(usage.used - books - koreader, 0) }
+    local plugins = self.plugins.size
+    local koreader = self.tree[self.koreader_dir].size - self.plugins.inside.size
+    return { books = books, plugins = plugins, koreader = koreader, other = math.max(usage.used - books - plugins - koreader, 0) }
 end
 
 -- Says what "Other files" is and why it can't be browsed or deleted.
@@ -178,7 +269,7 @@ function ShelfSpace:explainOther(b)
     self:showDialog(function()
         return InfoMessage:new {
             text = T(_("Other files: %1"), util.getFriendlySize(b.other)) .. "\n\n"
-                .. _("Everything that is not your books or KOReader's data: the system, its firmware, hidden folders and the filesystem itself. ShelfSpace leaves it alone, because deleting the wrong thing could stop the device from starting."),
+                .. _("Everything that is not your books, plugins or KOReader's data: the system, its firmware, hidden folders and the filesystem itself. ShelfSpace leaves it alone, because deleting the wrong thing could stop the device from starting."),
         }
     end)
 end
@@ -193,9 +284,11 @@ function ShelfSpace:saveSummary()
             clearable = clearable + (t.size or 0)
         end
         local sets = self.duplicates or {}
+        local b = self:breakdown(self.usage)
+        b.koreader = b.koreader + b.plugins -- the card has one shelf of spines for KOReader and all that comes with it
         G_reader_settings:saveSetting(Summary.KEY, Summary.build({
             usage = self.usage,
-            breakdown = self:breakdown(self.usage),
+            breakdown = b,
             duplicates = Duplicates.reclaimable(sets),
             duplicate_sets = #sets,
             koreader_clearable = clearable,
@@ -834,14 +927,7 @@ function ShelfSpace:confirmClear(targets, label)
             ok_callback = function()
                 for i, t in ipairs(targets) do t.clear() end
                 if self.screen and not self.screen.closed then self.screen.selected = {} end
-                local busy = InfoMessage:new { text = _("Updating…") }
-                UIManager:show(busy)
-                UIManager:nextTick(function()
-                    self:scan(function()
-                        UIManager:close(busy)
-                        self:refresh()
-                    end)
-                end)
+                self:rescan()
             end,
         }
     end)

@@ -42,9 +42,10 @@ return function(screen, th, width, layout)
     end
 
     -- The tags show how big each kind of clearable thing is, as a share of everything that can be cleared; the rest of
-    -- the folder (KOReader itself, its settings and plugins) is not something to clear, so it gets no tag.
-    local data_size = tree[plugin.koreader_dir].size
-    local summary = Stats.summarize(tree, plugin.koreader_dir)
+    -- the folder (KOReader itself and its settings) is not something to clear, so it gets no tag.
+    -- Plugins have a tab of their own, so they are left out of the total, as they are on the Overview.
+    local data_size = tree[plugin.koreader_dir].size - plugin.plugins.inside.size
+    local files = Stats.summarize(tree, plugin.koreader_dir).files - plugin.plugins.inside.files
     local parts, clearable_total = {}, 0
     for i, t in ipairs(targets) do
         table.insert(parts, { name = t.short, bytes = t.size })
@@ -56,7 +57,7 @@ return function(screen, th, width, layout)
         color = th.koreader_tile,
         icon = "koreader",
         title = _("KOReader"),
-        subtitle = T(_("%1 · %2"), T(N_("%1 file", "%1 files", summary.files), summary.files), util.getFriendlySize(data_size)),
+        subtitle = T(_("%1 · %2"), T(N_("%1 file", "%1 files", files), files), util.getFriendlySize(data_size)),
         chips = Stats.dataChips(parts, clearable_total, 3, #clearable, _("ALL CLEAR")),
     })
 

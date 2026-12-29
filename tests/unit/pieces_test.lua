@@ -140,6 +140,29 @@ T.test("the stack grows by adding books, up to eight, and never past the top of 
     assert(lay("stack", 0.5).books < most.books, "half full is fewer books")
 end)
 
+T.test("every picture in art/ is used by some piece, and every one a piece asks for is there", function()
+    local dir = (debug.getinfo(1, "S").source:match("^@(.*)/[^/]+$") or ".") .. "/../../shelfspace.koplugin/art"
+    local unused = {}
+    local pipe = io.popen("ls '" .. dir .. "'")
+    for name in pipe:lines() do
+        local file = name:match("^(.*)%.png$")
+        if file then unused[file] = true end
+    end
+    pipe:close()
+    assert(next(unused), "no pictures found")
+    local asked = {}
+    for _, id in ipairs(Pieces.ORDER) do
+        for free = 0, 1, 0.01 do
+            for _, op in ipairs(lay(id, free).ops) do asked[op.file] = true end
+        end
+    end
+    for file in pairs(asked) do
+        assert(unused[file], file .. ".png is missing")
+        unused[file] = nil
+    end
+    T.eq(next(unused), nil, "a picture nothing uses")
+end)
+
 T.test("the stack is seen from slightly above: every book's cover shows on top (the book above stands over it), and the bottom one has a taller, rounded foot", function()
     for _, free in ipairs({ 1, 0.5, 0 }) do
         local r = lay("stack", free)

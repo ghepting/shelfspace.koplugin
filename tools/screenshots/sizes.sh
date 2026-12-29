@@ -13,17 +13,19 @@ bin="$app"; [ -d "$app" ] && bin="$app/Contents/MacOS/koreader"
 [ -x "$bin" ] || { echo "sizes.sh: cannot run $bin" >&2; exit 1; }
 only="${2:-}"
 
-# name width height dpi: pixels and dots per inch of the device's screen
+# name width height dpi colour: pixels and dots per inch of the device's screen, and whether it shows colour. The layout differs a little
+# without it (a rule under each row instead of a tint), so there are some of each.
 SIZES="
-libra 1264 1680 300
-clara 1072 1448 300
-sage 1440 1920 300
-elipsa 1404 1872 227
-paperwhite 758 1024 212
-basic6 600 800 167
-landscape 1680 1264 300
-landscape-basic6 800 600 167
-landscape-elipsa 1872 1404 227
+libra 1264 1680 300 true
+clara 1072 1448 300 true
+sage 1440 1920 300 false
+elipsa 1404 1872 227 false
+paperwhite 758 1024 212 false
+basic6 600 800 167 false
+basic6-colour 600 800 167 true
+landscape 1680 1264 300 true
+landscape-basic6 800 600 167 true
+landscape-elipsa 1872 1404 227 false
 "
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/shelfspace-sizes.XXXXXX")"
@@ -31,7 +33,7 @@ work="$(cd "$work" && pwd -P)"
 
 # One size: its own data folder and library, run headless. The sizes do not share anything, so they all run at once.
 run_size() {
-    local name="$1" w="$2" h="$3" dpi="$4" dir="$work/$1"
+    local name="$1" w="$2" h="$3" dpi="$4" colour="$5" dir="$work/$1"
     mkdir -p "$dir/home/plugins" "$dir/shots"
     "$repo/tools/screenshots/make-library.sh" "$dir" > /dev/null
     ln -s "$repo/shelfspace.koplugin" "$dir/home/plugins/shelfspace.koplugin"
@@ -41,7 +43,7 @@ return {
     ["home_dir"] = "$dir/Books",
     ["lastdir"] = "$dir/Books",
     ["start_with"] = "filemanager",
-    ["color_rendering"] = true,
+    ["color_rendering"] = $colour,
     ["quickstart_shown_version"] = 99999999999,
 }
 S
@@ -49,16 +51,16 @@ S
         EMULATE_READER_W="$w" EMULATE_READER_H="$h" EMULATE_READER_DPI="$dpi" "$bin" > "$dir/run.log" 2>&1 || true
 }
 
-while read -r name w h dpi; do
+while read -r name w h dpi colour; do
     [ -n "$name" ] || continue
     [ -z "$only" ] || [ "$only" = "$name" ] || continue
-    run_size "$name" "$w" "$h" "$dpi" &
+    run_size "$name" "$w" "$h" "$dpi" "$colour" &
 done <<< "$SIZES"
 wait
 
 # The results, in the order of the list.
 status=0
-while read -r name w h dpi; do
+while read -r name w h dpi colour; do
     [ -n "$name" ] || continue
     [ -z "$only" ] || [ "$only" = "$name" ] || continue
     dir="$work/$name"

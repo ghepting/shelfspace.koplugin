@@ -8,12 +8,12 @@ local OverlapGroup = require("ui/widget/overlapgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 local lfs = require("libs/libkoreader-lfs")
 
--- The three header icons: a portrait book-shaped tile with a white glyph, the shape of KOReader's own
--- logo. KOReader's logo is read from the install and recoloured; the other two are drawn here.
+-- The header icons: a portrait book-shaped tile with a white glyph, the shape of KOReader's own
+-- logo. KOReader's logo is read from the install and recoloured; the others are drawn here.
 local Icons = {}
 
 -- Same 195 x 195 canvas and cover outline as KOReader's logo (it starts 18.3 from the left and is 154.6
--- wide), so the three line up when drawn at one size.
+-- wide), so they line up when drawn at one size.
 local TILE_X, TILE_Y, TILE_W, TILE_H, TILE_R = 18.3, 0.6, 154.6, 193.8, 22.5
 local TILE = string.format('<rect x="%s" y="%s" width="%s" height="%s" rx="%s" ry="%s" fill="#%%s"/>', TILE_X, TILE_Y, TILE_W, TILE_H, TILE_R, TILE_R)
 local WHITE = "#ffffff"
@@ -221,14 +221,10 @@ function Icons.upSvg(color)
         .. "</svg>"
 end
 
--- A chevron pointing `up`, `down`, `left` or `right`: the button that hides the chart and summary, and brings them back.
--- Transparent ground, one even stroke.
-function Icons.chevronSvg(direction, color)
-    local stroke = string.format('fill="none" stroke="#%s" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"', color)
-    local d = ({ up = "M12 30 L24 18 L36 30", left = "M30 12 L18 24 L30 36", right = "M18 12 L30 24 L18 36" })[direction]
-        or "M12 18 L24 30 L36 18"
-    return '<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" '
-        .. 'viewBox="0 0 48 48">' .. string.format('<path d="%s" %s/>', d, stroke) .. "</svg>"
+-- A chevron pointing right: a row that opens something. Transparent ground, one even stroke.
+function Icons.chevronSvg(color)
+    return '<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">'
+        .. string.format('<path d="M18 12 L30 24 L18 36" fill="none" stroke="#%s" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/></svg>', color)
 end
 
 -- A padlock: the mark in the box of a row that cannot be ticked. Transparent ground, one even stroke.
@@ -338,11 +334,11 @@ function Icons.lockWidget(size, ink)
     return IconWidget:new{ file = path, width = size, height = size, alpha = true }
 end
 
--- The chevron, `size` pixels square, pointing `direction` ("up", "down", "left" or "right"), in the colour `ink`; nil if it can't be produced.
-function Icons.chevronWidget(direction, size, ink)
+-- The chevron, `size` pixels square, in the colour `ink`; nil if it can't be produced.
+function Icons.chevronWidget(size, ink)
     local hex = hexOf(ink)
-    local path = string.format("%s/cache/shelfspace/chevron-%s-%s.svg", DataStorage:getDataDir(), direction, hex)
-    if not store(path, Icons.chevronSvg(direction, hex)) then return nil end
+    local path = string.format("%s/cache/shelfspace/chevron-%s.svg", DataStorage:getDataDir(), hex)
+    if not store(path, Icons.chevronSvg(hex)) then return nil end
     return IconWidget:new{ file = path, width = size, height = size, alpha = true }
 end
 
@@ -356,8 +352,8 @@ end
 
 -- An icon drawn `size` pixels square on a tile of colour `tile`; nil if it can't be produced. The SVG is
 -- kept in KOReader's cache folder and rewritten whenever the drawing changes. The ShelfSpace tile is a
--- native rounded box with a transparent SVG on top, so the Kobo's SVG renderer never fills it; the other
--- two are painted over the page colour `bg`, so they have no transparency to blend.
+-- native rounded box with a transparent SVG on top, so the Kobo's SVG renderer never fills it; the
+-- others are painted over the page colour `bg`, so they have no transparency to blend.
 function Icons.widget(name, size, tile, bg, named)
     local hex, bg_hex = hexOf(tile), hexOf(bg)
     local dir = DataStorage:getDataDir() .. "/cache/shelfspace"

@@ -145,10 +145,12 @@ T.test("on a gray screen the letters on a tile are readable on its shade", funct
 end)
 
 T.test("no two chart slices share a shade", function()
-    local th, seen = get(true), {}
-    for _, key in ipairs({ "books", "koreader", "other", "free_space" }) do
-        assert(not seen[th[key]], key .. " shares a shade with " .. tostring(seen[th[key]]))
-        seen[th[key]] = key
+    for _, on_colour in ipairs({ true, false }) do
+        local th, seen = get(on_colour), {}
+        for _, key in ipairs({ "books", "plugins_slice", "koreader", "other", "free_space" }) do
+            assert(not seen[th[key]], key .. " shares a shade with " .. tostring(seen[th[key]]))
+            seen[th[key]] = key
+        end
     end
 end)
 

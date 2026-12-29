@@ -27,6 +27,7 @@ return {
     ["start_with"] = "filemanager",
     ["color_rendering"] = true,
     ["quickstart_shown_version"] = 99999999999,
+    ["plugins_disabled"] = { ["sampleweather"] = true },
 }
 S
 
@@ -59,8 +60,8 @@ if [ "${2:-}" = "--readme" ]; then
         fi
         cp "$new" "$old"
     done <<M
+overview overview
 library library
-library-hidden hidden
 library-books books
 library-large large
 library-filter-dialog filter
@@ -71,6 +72,10 @@ locked-library locked-rows
 locked-card locked-card
 delete delete
 koreader-data koreader
+plugins plugins
+plugins-card plugin-card
+plugins-filter plugins-filter
+plugins-manager plugin-management
 clear-several clear-several
 formats-readme formats
 menu menu

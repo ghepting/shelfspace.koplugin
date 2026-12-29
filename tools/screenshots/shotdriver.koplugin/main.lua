@@ -144,9 +144,16 @@ function Driver:init()
     local steps = {
         ---------------------------------------------------------------- colour screen
         { nil, function() stash_formats(true) end, 0 },
-        { "library", function() setColour(true) end, 4 },
+        { "overview", function() setColour(true) end, 4 },
         { nil, function()
-            check("starts on the Library tab", S().tab == "library", S().tab)
+            check("starts on the Overview tab", S().tab == "overview", S().tab)
+            local b = P:breakdown(P.usage)
+            check("the parts of the chart add up to what is used", b.books + b.plugins + b.koreader + b.other == P.usage.used, b.other)
+            check("the Overview and the Plugins tab agree", b.plugins == P.plugins.size and b.plugins > 0, b.plugins)
+            check("KOReader's data leaves its plugins out", b.koreader + P.plugins.inside.size == P.tree[P.koreader_dir].size, b.koreader)
+        end, 0 },
+        { "library", function() S():switchTab("library") end, 2 },
+        { nil, function()
             state.sets = #(P.duplicates or {})
             check("three sets of duplicates are found", state.sets == 3, state.sets)
             check("four books in Sci-Fi", #Search.find(P.tree, root .. "/Sci-Fi", nil, nil, Deleter.isBook) == 4)
@@ -162,13 +169,6 @@ function Driver:init()
             UIManager.setDirty = set_dirty
             check("a full refresh gesture refreshes the screen", full)
         end, 0 },
-        { "library-hidden", function() S():toggleSummary() end, 2 },
-        { nil, function()
-            check("the chart can be hidden", S().summary_hidden == true)
-            check("hiding it is remembered", G_reader_settings:isTrue("shelfspace_hide_summary"))
-            S():toggleSummary()
-            check("and brought back", S().summary_hidden == false and not G_reader_settings:isTrue("shelfspace_hide_summary"))
-        end, 1 },
         { "library-books", function() S():setShow(nil, true) end, 2 },
         { nil, function()
             check("Show › All books narrows the list", S().only_books == true and S().dir == root, S().dir)
@@ -263,6 +263,103 @@ function Driver:init()
         end, 2 },
         { "locked-card", function() P:showFolder(entry(root, "Backups"), root) end, 2 },
         { nil, function() closeDialogs() S():setPage(1) end, 1 },
+        { "plugins", function() S():switchTab("plugins") end, 2 },
+        { nil, function()
+            local items, by_folder, sum, sorted = P.plugins.items, {}, 0, true
+            for i, p in ipairs(items) do
+                by_folder[p.folder] = p
+                sum = sum + p.size
+                if i > 1 and p.size > items[i - 1].size then sorted = false end
+            end
+            check("KOReader's bundled plugins are listed, by its own name for them", by_folder["statistics.koplugin"] ~= nil
+                and by_folder["statistics.koplugin"].name ~= "statistics" and by_folder["statistics.koplugin"].size > 0)
+            check("and the ones in its data folder", by_folder["shotdriver.koplugin"] ~= nil)
+            check("the plugins are biggest first and add up", sorted and sum == P.plugins.size, sum)
+            check("the Plugins tab has nothing to delete or clear", S().action_bar == nil)
+            -- The sizes against the system's own count of the bytes in each plugin's files, which owes nothing to ShelfSpace's scan.
+            local wrong, counted = {}, 0
+            for _, p in ipairs(items) do
+                local pipe = io.popen("find '" .. p.path .. "' -type f -exec cat {} + | wc -c")
+                local bytes = tonumber(pipe:read("*a"))
+                pipe:close()
+                counted = counted + (bytes or 0)
+                if bytes ~= p.size then wrong[#wrong + 1] = p.folder .. ": " .. p.size .. ", really " .. tostring(bytes) end
+            end
+            logger.info(string.format("PLUGINS %d listed, %d bytes; the system counts %d", #items, P.plugins.size, counted))
+            check("every plugin's size is what the system counts", #wrong == 0, table.concat(wrong, "; "))
+            -- And that none is missing: KOReader's plugin loader has its own list of what it found.
+            local loader, missing = require("pluginloader"), {}
+            for _, list in ipairs({ loader.enabled_plugins, loader.disabled_plugins }) do
+                for _, p in ipairs(list) do if not by_folder[p.name .. ".koplugin"] then missing[#missing + 1] = p.name end end
+            end
+            check("every plugin KOReader loaded is listed", #missing == 0, table.concat(missing, ", "))
+            local own = by_folder["shelfspace.koplugin"]
+            if lfs.symlinkattributes(P.path, "mode") == "link" then
+                check("ShelfSpace, a link here, is listed as one", own and own.link and own.size == 0, own and own.link)
+            else
+                check("ShelfSpace, installed here, is listed with its size", own and not own.link and own.size > 0, own and own.size)
+            end
+            check("built-in plugins are told from added ones", by_folder["statistics.koplugin"].builtin and not by_folder["samplefonts.koplugin"].builtin)
+            check("a plugin that is turned off says so", by_folder["sampleweather.koplugin"].off and not by_folder["samplefonts.koplugin"].off)
+            check("the biggest is the sample with the fonts", items[1].folder == "samplefonts.koplugin", items[1].folder)
+            S():askPluginFilter()
+        end, 1 },
+        { "plugins-filter", function() end, 1 },
+        { "plugins-added", function() closeDialogs() S():setPluginView({ origin = "added" }) end, 1 },
+        { "plugins-off", function() S():setPluginView({ origin = false, off = true }) end, 1 },
+        { "plugins-search", function() S():setPluginView({ off = false, query = " Reading " }) end, 1 },
+        { nil, function() check("a search is trimmed", S().plugin_view.query == "Reading", S().plugin_view.query) end, 0 },
+        { "plugins-none", function() S():setPluginView({ query = "zzzz" }) end, 1 },
+        { "plugins-name", function() S():setPluginView({ query = false, sort = "name", descending = false }) end, 1 },
+        { nil, function()
+            S():setPluginView({ sort = "size", descending = true })
+            -- The card as it reads on a Kobo, not with this run's temporary folder and the time it was made (which would also change every run).
+            local item = setmetatable({
+                path = "/mnt/onboard/.adds/koreader/plugins/samplefonts.koplugin", modified = os.time({ year = 2026, month = 11, day = 3, hour = 9, min = 41 }),
+            }, { __index = P.plugins.items[1] })
+            P:showPlugin(item)
+        end, 1 },
+        { "plugins-card", function() end, 1 },
+        { "plugins-manager", function()
+            require("pluginloader").show_info = false -- no offer to restart KOReader in the middle of the run
+            closeDialogs() P:openPluginManager(P.plugins.items[1])
+            local menu = self.ui.menu.menu_container[1] -- without this driver in the picture
+            for i = #menu.item_table, 1, -1 do
+                if menu.item_table[i].text == "ShelfSpace screenshots" then table.remove(menu.item_table, i) end
+            end
+            menu:updateItems(menu.page)
+        end, 1 },
+        { nil, function()
+            local menu = self.ui.menu.menu_container and self.ui.menu.menu_container[1]
+            check("the plugin manager opens over ShelfSpace", menu ~= nil)
+            local shown = {}
+            for i = (menu.page - 1) * menu.perpage + 1, math.min(#menu.item_table, menu.page * menu.perpage) do shown[menu.item_table[i].text] = menu.item_table[i] end
+            check("at the list the plugin is in", shown["Font collection"] ~= nil and shown["Weather"] ~= nil)
+            -- Turn one on and delete another there, as KOReader's own buttons do, then close the menu.
+            menu:onMenuSelect(shown["Weather"])
+            require("ffi/util").purgeDir(P.plugins.items[2].path)
+            menu:closeMenu()
+        end, 4 },
+        { nil, function()
+            local by_folder = {}
+            for _, p in ipairs(P.plugins.items) do by_folder[p.folder] = p end
+            check("closing it goes back to ShelfSpace", S() and not S().closed and S().tab == "plugins")
+            check("a plugin turned on there is on here", by_folder["sampleweather.koplugin"] and not by_folder["sampleweather.koplugin"].off)
+            check("a plugin deleted there is gone here", by_folder["samplewords.koplugin"] == nil)
+            P:openPluginManager(by_folder["wallabag.koplugin"])
+        end, 1 },
+        { "plugins-manager-builtin", function()
+            local menu, found = self.ui.menu.menu_container[1], false
+            for i = (menu.page - 1) * menu.perpage + 1, math.min(#menu.item_table, menu.page * menu.perpage) do
+                if menu.item_table[i].text == "Wallabag" then found = true end
+            end
+            check("a built-in plugin far down the list opens on its own page", found and menu.page > 1, menu.page)
+        end, 1 },
+        { nil, function()
+            local plugins = P.plugins
+            self.ui.menu.menu_container[1]:closeMenu()
+            check("with nothing changed there is no new scan", P.plugins == plugins)
+        end, 1 },
         { "koreader-data", function() S():switchTab("koreader") end, 2 },
         { "clear-several", function()
            
@@ -277,7 +374,7 @@ function Driver:init()
         end, 2 },
         { nil, function() closeDialogs() S():clearSelection() S():switchTab("library") end, 1 },
         ---------------------------------------------------------------- put the format fixtures back
-        { nil, function() stash_formats(false) S():onClose() P:showOverview() end, 5 },
+        { nil, function() stash_formats(false) S():onClose() P:showOverview({ tab = "library" }) end, 5 },
         { nil, function()
             state.sets = #P.duplicates
             check("with the format fixtures back there are four sets (Emma in three spellings)", state.sets == 4, state.sets)

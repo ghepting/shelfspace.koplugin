@@ -286,7 +286,7 @@ return {
         local Kit = require("lib/bookshelf_module_kit")
         local plugin = Kit.plugin(MODULE_DIR)
         if not plugin then return end
-        local tab = ({ duplicates = "duplicates", koreader = "koreader" })[ctx.tapped_region or ""] or "library"
+        local tab = ({ duplicates = "duplicates", koreader = "koreader" })[ctx.tapped_region or ""] or "overview"
         plugin:showOverview({ tab = tab })
     end,
 }
