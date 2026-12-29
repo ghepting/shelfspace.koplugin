@@ -72,16 +72,21 @@ local function header(th, width, on_menu, on_close)
 end
 
 local views = {
+    overview = require("shelfspace/views/overview"),
     library = require("shelfspace/views/library"),
+    plugins = require("shelfspace/views/plugins"),
     koreader = require("shelfspace/views/koreader"),
     duplicates = require("shelfspace/views/duplicates"),
 }
 
--- One screen with a tab per view. A view returns { hero, body } for a plain page,
--- or { hero, count, row_h, build } for a paged list; `message` replaces the body.
+-- The tabs with a heading over their list (`hero`).
+local HAS_HERO = { koreader = true, duplicates = true }
+
+-- One screen with a tab per view. A view returns { body } for a plain page,
+-- or { count, row_h, build } for a paged list, with a `hero` if it is in HAS_HERO; `message` replaces the body.
 local ShelfScreen = InputContainer:extend{
     plugin = nil, -- the ShelfSpace plugin: usage, tree, and the delete / clear actions
-    tab = "library",
+    tab = "overview",
     dir = nil, -- folder shown on the Library tab
     only_books = false, -- the list is every book in the library, whichever folder it is in (Filter › Show › All books)
     large = false, -- the list is every large file in the library, wherever it is (Filter › Show › Large files)
@@ -93,10 +98,7 @@ local ShelfScreen = InputContainer:extend{
     dup_set = nil, -- the set of duplicates being looked at, by id; nil shows the list of sets
     dup_ignored = false, -- the list shows the sets you chose to keep, not the ones still to deal with
     dup_keep = nil, -- set id -> the copy chosen to keep, when it is not the suggested one
-    summary_hidden = false, -- the chart or summary over the list is folded away, so the list has the page (remembered between sessions)
 }
-
-local HIDE_SUMMARY = "shelfspace_hide_summary"
 
 function ShelfScreen:init()
     self.dimen = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
@@ -106,7 +108,7 @@ function ShelfScreen:init()
     self.left_at = {} -- pageKey -> the page of the Library a folder was on when you left it
     self.selected = {} -- path -> entry; survives paging, folders and searches
     self.dup_keep = {}
-    self.summary_hidden = G_reader_settings:isTrue(HIDE_SUMMARY)
+    self.plugin_view = { query = false, origin = false, off = false, sort = "size", descending = true } -- how the Plugins tab is shown
     if Device:hasKeys() then
         self.key_events.Close = { { Device.input.group.Back } }
         self.key_events.NextPage = { { Device.input.group.PgFwd } }
@@ -467,21 +469,63 @@ function ShelfScreen:flipSort()
     self:refresh()
 end
 
--- Every category at once, the current one ticked.
-function ShelfScreen:askSort()
+-- Every way to sort in `options` at once, the current one ticked; calls pick(option) with the one tapped.
+function ShelfScreen:askSort(options, current, pick)
     self.plugin:showDialog(function()
         local dialog
         local buttons = {}
-        for _, option in ipairs(Search.SORTS) do
+        for _, option in ipairs(options) do
             table.insert(buttons, { {
-                text = (option.id == self.sort and "✓  " or "     ") .. option.label,
+                text = (option.id == current and "✓  " or "     ") .. option.label,
                 callback = function()
                     UIManager:close(dialog)
-                    self:setSort(option.id)
+                    pick(option)
                 end,
             } })
         end
         dialog = ButtonDialog:new{ title = _("Sort by"), title_align = "center", buttons = buttons }
+        return dialog
+    end)
+end
+
+-- Changes how the Plugins tab is shown: any of query, origin, off, sort and descending (see Plugins.select); false turns one off.
+function ShelfScreen:setPluginView(changes)
+    for k, v in pairs(changes) do
+        if k == "query" and v then v = v:match("^%s*(.-)%s*$") end
+        self.plugin_view[k] = v ~= "" and v or false
+    end
+    self.pages.plugins = 1
+    self:refresh()
+end
+
+-- Where a plugin came from and whether it is turned off: two choices that work together, the current ones ticked.
+function ShelfScreen:askPluginFilter()
+    local view = self.plugin_view
+    self.plugin:showDialog(function()
+        local dialog
+        local function row(label, on, changes)
+            return { {
+                text = (on and "✓  " or "     ") .. label,
+                callback = function()
+                    UIManager:close(dialog)
+                    self:setPluginView(changes)
+                end,
+            } }
+        end
+        dialog = ButtonDialog:new{
+            title = _("Filter"), title_align = "center",
+            buttons = {
+                row(_("All plugins"), not view.origin, { origin = false }),
+                row(_("User plugins"), view.origin == "added", { origin = "added" }),
+                row(_("Built-in plugins"), view.origin == "builtin", { origin = "builtin" }),
+                { { text = _("Status"), enabled = false } },
+                row(_("Turned off"), view.off, { off = not view.off }),
+                { { text = _("Clear filters"), callback = function()
+                    UIManager:close(dialog)
+                    self:setPluginView({ query = false, origin = false, off = false })
+                end } },
+            },
+        }
         return dialog
     end)
 end
@@ -494,12 +538,13 @@ function ShelfScreen:setQuery(query)
     self:refresh()
 end
 
-function ShelfScreen:askQuery()
+-- Asks for a name to look for, starting from `current`; calls set(text).
+function ShelfScreen:askQuery(title, current, set)
     self.plugin:showDialog(function()
         local dialog
         dialog = InputDialog:new{
-            title = _("Search by name"),
-            input = self.query or "",
+            title = title,
+            input = current or "",
             buttons = { {
                 { text = _("Cancel"), id = "close", callback = function() UIManager:close(dialog) end },
                 {
@@ -508,7 +553,7 @@ function ShelfScreen:askQuery()
                     callback = function()
                         local text = dialog:getInputText()
                         UIManager:close(dialog)
-                        self:setQuery(text)
+                        set(text)
                     end,
                 },
             } },
@@ -516,31 +561,6 @@ function ShelfScreen:askQuery()
         return dialog
     end)
     self.plugin.popup:onShowKeyboard()
-end
-
--- The chart or summary can be hidden on every page but a set of duplicates, where that space holds the book's name and Back.
-function ShelfScreen:summaryHideable()
-    return not (self.tab == "duplicates" and self.dup_set)
-end
-
-function ShelfScreen:toggleSummary()
-    self.summary_hidden = not self.summary_hidden
-    G_reader_settings:saveSetting(HIDE_SUMMARY, self.summary_hidden)
-    self:refresh()
-end
-
--- The round button at the end of the tab row. It points the way the chart or summary goes: upright that is over the list, so up hides it
--- and down brings it back; sideways it is a column on the left, so left hides it and right brings it back.
-local function summaryToggle(th, hidden, sideways, on_tap)
-    local h = sp(40) -- as tall as a tab
-    local border = Size.border.button
-    local direction = sideways and (hidden and "right" or "left") or (hidden and "down" or "up")
-    local icon = Icons.chevronWidget(direction, sp(24), th.ink)
-        or UI.text(({ up = "⌃", down = "⌄", left = "‹", right = "›" })[direction], 20, { bold = true, color = th.ink })
-    return UI.tappable(FrameContainer:new{
-        bordersize = border, color = th.ink, radius = math.floor(h / 2), margin = 0, padding = 0, background = th.bg,
-        CenterContainer:new{ dimen = Geom:new{ w = h - 2 * border, h = h - 2 * border }, icon },
-    }, on_tap)
 end
 
 function ShelfScreen:setPage(n)
@@ -554,39 +574,30 @@ function ShelfScreen:rebuild()
     local pad = sp(16)
     local width = self.dimen.w - 2 * pad
     local gap = sp(10)
-    -- Sideways, the screen is wider than it is tall: the chart or summary takes a column of its own, and the controls, the list and
-    -- the pager the rest, so the list gets the full height instead of what a tall hero leaves it.
-    -- With the chart or summary hidden there is no column for it, so the list is laid out as it is upright, across the whole width.
-    local hideable = self:summaryHideable()
-    local hidden = self.summary_hidden and hideable
-    local landscape = self.dimen.w > self.dimen.h and not hidden
+    -- Sideways, the screen is wider than it is tall: a tab's heading takes a column of its own, and the list and the pager the rest, so
+    -- the list gets the full height instead of what a tall heading leaves it. A tab without one is laid out across the whole width.
+    local sideways = self.dimen.w > self.dimen.h
+    local landscape = sideways and HAS_HERO[self.tab] or false
     local hero_w = landscape and math.floor(width * 0.36) or width
     local main_w = landscape and (width - hero_w - 2 * gap) or width
 
     local titlebar = header(th, self.dimen.w, function() self:showMenu() end, function() self:onClose() end)
     -- Duplicates is a tab only while there is something to decide; the sets kept on purpose live in the menu.
-    local tabs = { { id = "library", label = _("Library") }, { id = "koreader", label = _("KOReader") } }
+    local tabs = { { id = "overview", label = _("Overview") }, { id = "library", label = _("Library") }, { id = "plugins", label = _("Plugins") }, { id = "koreader", label = _("KOReader") } }
     local sets = #(self.plugin.duplicates or {})
     if sets > 0 or self.tab == "duplicates" then
         table.insert(tabs, { id = "duplicates", label = sets > 0 and T(_("Duplicates · %1"), sets) or _("Duplicates") })
     end
     local tabbar = UI.tabbar(th, width, tabs, self.tab, function(id) self:switchTab(id) end)
-    if hideable then
-        local toggle = summaryToggle(th, hidden, self.dimen.w > self.dimen.h, function() self:toggleSummary() end)
-        tabbar = OverlapGroup:new{
-            dimen = Geom:new{ w = width, h = math.max(tabbar:getSize().h, toggle:getSize().h) },
-            tabbar,
-            RightContainer:new{ dimen = Geom:new{ w = width, h = toggle:getSize().h }, toggle },
-        }
-    end
+    self.tabs_fit = tabbar:getSize().w <= width -- for the size checks
     local top = VerticalGroup:new{
         align = "left",
         tabbar,
         VerticalSpan:new{ width = gap },
     }
     local layout = {
-        landscape = landscape, hero_w = hero_w,
-        hero_h = self.dimen.h - titlebar:getSize().h - 2 * pad - top:getSize().h,
+        landscape = landscape, hero_w = hero_w, sideways = sideways,
+        h = self.dimen.h - titlebar:getSize().h - 2 * pad - top:getSize().h,
     }
     local view = views[self.tab](self, th, main_w, layout)
     self.view_bar = view.bar
@@ -606,7 +617,7 @@ function ShelfScreen:rebuild()
         }
     else
         body = top
-        if not hidden then
+        if view.hero then
             table.insert(body, view.hero)
             table.insert(body, VerticalSpan:new{ width = gap })
         end

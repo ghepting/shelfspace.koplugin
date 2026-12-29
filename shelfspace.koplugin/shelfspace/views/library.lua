@@ -16,6 +16,7 @@ local _ = require("gettext")
 local N_ = _.ngettext
 local T = require("ffi/util").template
 
+local Controls = require("shelfspace/controls")
 local Deleter = require("shelfspace/deleter")
 local Formats = require("shelfspace/formats")
 local Empty = require("shelfspace/empty")
@@ -23,30 +24,18 @@ local Icons = require("shelfspace/icons")
 local Progress = require("shelfspace/progress")
 local Search = require("shelfspace/search")
 local Selection = require("shelfspace/selection")
-local Storage = require("shelfspace/views/storage")
 local Theme = require("shelfspace/theme")
 local UI = require("shelfspace/ui")
 local sp = UI.sp
 
 local ROW_H = sp(46)
 
--- At most `max` characters, cut on a character boundary.
-local function shorten(text, max)
-    local count, cut = 0, #text
-    for pos in text:gmatch("()[%z\1-\127\194-\244][\128-\191]*") do
-        count = count + 1
-        if count > max then cut = pos - 1 break end
-    end
-    return count > max and (text:sub(1, cut) .. "…") or text
-end
-
--- The Library: where the storage went (the chart, which also narrows the list), then the current folder's contents as a
--- table, largest first, with the controls to search, filter and sort it.
-return function(screen, th, width, layout)
+-- The Library: the current folder's contents as a table, largest first, with the controls to search, filter and sort it.
+return function(screen, th, width)
     local plugin = screen.plugin
     local tree = plugin.tree
     if not tree then
-        return { hero = Storage(screen, th, layout and layout.hero_w or width, layout), message = _("Scanning your library…") }
+        return { message = _("Scanning your library…") }
     end
 
     local root = plugin.root
@@ -93,7 +82,6 @@ return function(screen, th, width, layout)
     local entries, where = list.entries, list.where
 
     local name = dir == root and _("Library") or dir:match("[^/]+$")
-    local hero = Storage(screen, th, layout and layout.hero_w or width, layout)
 
     local gap = sp(10)
     local vgap = sp(5) -- between rows: each row's height includes it
@@ -159,7 +147,7 @@ return function(screen, th, width, layout)
         if th.tinted then
             table.insert(cell, VerticalSpan:new{ width = vgap })
         else
-            table.insert(cell, LineWidget:new{ dimen = Geom:new{ w = width, h = vgap }, background = th.bg })
+            table.insert(cell, LineWidget:new{ dimen = Geom:new{ w = width, h = vgap - Size.line.thin }, background = th.bg })
             table.insert(cell, LineWidget:new{ dimen = Geom:new{ w = width, h = Size.line.thin }, background = th.line })
         end
         local parent_dir = item.path:match("^(.*)/[^/]+$") or dir
@@ -173,46 +161,14 @@ return function(screen, th, width, layout)
         return UI.tappable(cell, card, card)
     end
 
-    -- One row of controls: search, the filters (file type, reading status), how it is sorted and which way.
-    -- The labels are never squeezed: each button gets room for its own text.
-    -- An arrow down is biggest, newest or most recent first (Z to A for names), an arrow up the other way round.
-    local direction_button = UI.button(th, {
-        icon = Icons.sortWidget(screen.sort, screen.descending, sp(24), th.ink, th.white), text = screen.descending and "↓" or "↑",
-        callback = function() screen:flipSort() end,
+    local controls = Controls.row(th, width, {
+        query = screen.query, filters = (screen.filter and 1 or 0) + (status and 1 or 0), sort = screen.sort, descending = screen.descending,
+        clear_query = function() screen:setQuery(nil) end,
+        ask_query = function() screen:askQuery(_("Search by name"), screen.query, function(text) screen:setQuery(text) end) end,
+        ask_filter = function() screen:askFilter() end,
+        ask_sort = function() screen:askSort(Search.SORTS, screen.sort, function(option) screen:setSort(option.id) end) end,
+        flip_sort = function() screen:flipSort() end,
     })
-    -- Search is a magnifier until you search, then a chip with what you searched for; tapping that clears it.
-    local search_button
-    if screen.query then
-        search_button = UI.button(th, {
-            text = T(_("“%1” ✕"), shorten(screen.query, 10)), size = 15, background = th.accent, color = th.white,
-            callback = function() screen:setQuery(nil) end,
-        })
-    else
-        search_button = UI.button(th, {
-            icon = Icons.searchWidget(sp(24), th.ink, th.white), text = "🔍",
-            callback = function() screen:askQuery() end,
-        })
-    end
-    local active = (screen.filter and 1 or 0) + (status and 1 or 0)
-    local rest_w = width - search_button:getSize().w - direction_button:getSize().w - 3 * gap
-    local filter_w = math.floor(rest_w / 2)
-    local controls = HorizontalGroup:new{
-        align = "center",
-        search_button,
-        HorizontalSpan:new{ width = gap },
-        UI.button(th, {
-            text = active > 0 and T(_("Filter · %1 ▾"), active) or _("Filter ▾"), size = 15, width = filter_w,
-            background = active > 0 and th.accent or nil, color = active > 0 and th.white or nil,
-            callback = function() screen:askFilter() end,
-        }),
-        HorizontalSpan:new{ width = gap },
-        UI.button(th, {
-            text = T(_("Sort: %1 ▾"), Search.sortBy(screen.sort).short), size = 15, width = rest_w - filter_w,
-            callback = function() screen:askSort() end,
-        }),
-        HorizontalSpan:new{ width = gap },
-        direction_button,
-    }
 
     local header = VerticalGroup:new{ align = "left", VerticalSpan:new{ width = sp(4) }, controls, VerticalSpan:new{ width = sp(8) } }
 
@@ -265,21 +221,7 @@ return function(screen, th, width, layout)
         local place = up_row and T(_("Library / %1"), dir:sub(#root + 2)) or name
         left = UI.text(place, 15, { color = th.muted, max_width = width - count_text:getSize().w - 3 * gap })
     end
-    local left_size = left:getSize()
-    if left_size.w + count_text:getSize().w + 2 * gap <= width then
-        table.insert(header, HorizontalGroup:new{
-            align = "center",
-            left,
-            RightContainer:new{ dimen = Geom:new{ w = width - left_size.w - gap, h = math.max(left_size.h, count_text:getSize().h) }, count_text },
-            HorizontalSpan:new{ width = gap },
-        })
-    else
-        -- No room for both on a line: the left on its own, then the count at the right.
-        table.insert(header, left)
-        table.insert(header, VerticalSpan:new{ width = sp(6) })
-        table.insert(header, RightContainer:new{ dimen = Geom:new{ w = width - gap, h = count_text:getSize().h }, count_text })
-    end
-    table.insert(header, VerticalSpan:new{ width = sp(8) })
+    Controls.addLine(header, width, left, count_text)
 
     -- The line over the boxes it ticks. Its box ticks the rows on the page you are looking at, and only those (`first` to `last`, which
     -- the screen knows once it has paged the list), so a delete is never of rows you have not seen. An empty list says why in the
@@ -324,7 +266,7 @@ return function(screen, th, width, layout)
             if th.tinted then
                 table.insert(cell, VerticalSpan:new{ width = vgap })
             else
-                table.insert(cell, LineWidget:new{ dimen = Geom:new{ w = width, h = vgap }, background = th.bg })
+                table.insert(cell, LineWidget:new{ dimen = Geom:new{ w = width, h = vgap - Size.line.thin }, background = th.bg })
                 table.insert(cell, LineWidget:new{ dimen = Geom:new{ w = width, h = Size.line.thin }, background = th.line })
             end
             table.insert(lines, UI.tappable(cell, function() screen:setDir(parent) end))
@@ -336,7 +278,7 @@ return function(screen, th, width, layout)
     -- rows would have taken.
     local function empty_state(h)
         local d = Empty.describe({
-            query = screen.query and shorten(screen.query, 20), ext = screen.filter, status = status, large = screen.large and Search.LARGE_LABEL,
+            query = screen.query and Controls.shorten(screen.query, 20), ext = screen.filter, status = status, large = screen.large and Search.LARGE_LABEL,
             place = name, has_parent = parent ~= nil,
         })
         local actions = {
@@ -346,22 +288,8 @@ return function(screen, th, width, layout)
             all = function() screen:clearFilters() end,
             up = function() screen:setDir(parent) end,
         }
-        local room = width - 4 * gap
-        local group = VerticalGroup:new{
-            align = "center",
-            UI.text(d.headline, 22, { bold = true, color = th.ink, max_width = room }),
-            VerticalSpan:new{ width = sp(8) },
-            UI.text(d.line, 15, { color = th.muted, max_width = room }),
-        }
-        if d.action then
-            table.insert(group, VerticalSpan:new{ width = sp(18) })
-            table.insert(group, UI.button(th, { text = d.label, size = 15, callback = actions[d.action] }))
-        end
-        return FrameContainer:new{
-            bordersize = 0, padding = 0, margin = 0, background = th.white,
-            CenterContainer:new{ dimen = Geom:new{ w = width, h = h }, group },
-        }
+        return Controls.empty(th, width, h, d.headline, d.line, d.label, d.action and actions[d.action])
     end
 
-    return { hero = hero, header = header, count = #entries, row_h = ROW_H, build = build, empty = empty_state, select_all = select_all }
+    return { header = header, count = #entries, row_h = ROW_H, build = build, empty = empty_state, select_all = select_all }
 end

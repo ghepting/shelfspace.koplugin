@@ -324,20 +324,30 @@ function UI.tappable(widget, on_tap, on_hold)
     return c
 end
 
--- tabs = { { id, label }, ... }: pills side by side, the active one filled.
+-- tabs = { { id, label }, ... }: pills side by side, the active one filled. They are roomy when there is space, and closer (then in
+-- smaller letters) when there are more than `width` holds.
 function UI.tabbar(th, width, tabs, active, on_select)
     local h = sp(40)
     local border = Size.border.button
     local row = HorizontalGroup:new{}
+    local size, pad, between = 15, sp(18), sp(8)
+    while true do
+        local words = 0
+        for _i, tab in ipairs(tabs) do words = words + UI.text(tab.label, size, { bold = true }):getSize().w + 2 * border end
+        pad = math.min(sp(18), math.floor((width - words - (#tabs - 1) * between) / (2 * #tabs)))
+        if pad >= sp(9) or size <= 11 then break end
+        size = size - 1
+    end
+    pad = math.max(pad, sp(4))
     for i, tab in ipairs(tabs) do
         local on = tab.id == active
-        local label = UI.text(tab.label, 15, { bold = true, color = on and th.white or th.ink })
+        local label = UI.text(tab.label, size, { bold = true, color = on and th.white or th.ink })
         local pill = FrameContainer:new{
             bordersize = border, color = on and th.accent or th.ink, radius = math.floor(h / 2), margin = 0, padding = 0,
             background = on and th.accent or th.bg,
-            CenterContainer:new{ dimen = Geom:new{ w = label:getSize().w + 2 * sp(18), h = h - 2 * border }, label },
+            CenterContainer:new{ dimen = Geom:new{ w = label:getSize().w + 2 * pad, h = h - 2 * border }, label },
         }
-        if i > 1 then table.insert(row, HorizontalSpan:new{ width = sp(8) }) end
+        if i > 1 then table.insert(row, HorizontalSpan:new{ width = between }) end
         table.insert(row, UI.tappable(pill, function() on_select(tab.id) end))
     end
     return row

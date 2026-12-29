@@ -95,6 +95,8 @@ function Driver:init()
         logger.info(string.format("PERF %-22s %7.1f MB", "memory while open", heap() - base))
         go()
     end)
+    add(function(go) timed("build Overview", function() S():refresh() end) go() end)
+    add(function(go) timed("Library tab", function() S():switchTab("library") end) go() end)
     add(function(go) timed("build Library", function() S():refresh() end) go() end)
     add(function(go)
         local e = S().plugin.tree[P.root].entries[1]

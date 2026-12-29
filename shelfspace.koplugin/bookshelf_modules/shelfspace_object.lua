@@ -376,6 +376,6 @@ return {
     on_tap = function(ctx)
         local Kit = require("lib/bookshelf_module_kit")
         local plugin = Kit.plugin(MODULE_DIR)
-        if plugin then plugin:showOverview({ tab = "library" }) end
+        if plugin then plugin:showOverview() end
     end,
 }
