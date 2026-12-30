@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0](https://github.com/ghepting/shelfspace.koplugin/compare/v0.16.0...v0.17.0) (2026-12-30)
+
+
+### Features
+
+* plugin versions, and disabling or deleting a plugin from its card ([#117](https://github.com/ghepting/shelfspace.koplugin/issues/117)) ([64c503a](https://github.com/ghepting/shelfspace.koplugin/commit/64c503ae93a81225c41296e287c79cbf3b8bf201))
+
 ## [0.16.0](https://github.com/ghepting/shelfspace.koplugin/compare/v0.15.1...v0.16.0) (2026-12-29)
 
 
