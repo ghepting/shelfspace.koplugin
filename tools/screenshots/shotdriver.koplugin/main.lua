@@ -111,6 +111,16 @@ function Driver:init()
         return n, missing, locked, wrong
     end
 
+    -- Presses the button called `text` in the dialog on top.
+    local function press(text)
+        local top = UIManager._window_stack[#UIManager._window_stack].widget
+        for _, row in ipairs(top.buttons or {}) do
+            for _, button in ipairs(row) do
+                if button.text == text then return button.callback() end
+            end
+        end
+        check("the dialog has a button called " .. text, false)
+    end
     local function closeDialogs()
         if P.popup then UIManager:close(P.popup) P.popup = nil end
         for i = #UIManager._window_stack, 1, -1 do
@@ -293,12 +303,10 @@ function Driver:init()
                 for _, p in ipairs(list) do if not by_folder[p.name .. ".koplugin"] then missing[#missing + 1] = p.name end end
             end
             check("every plugin KOReader loaded is listed", #missing == 0, table.concat(missing, ", "))
-            local own = by_folder["shelfspace.koplugin"]
-            if lfs.symlinkattributes(P.path, "mode") == "link" then
-                check("ShelfSpace, a link here, is listed as one", own and own.link and own.size == 0, own and own.link)
-            else
-                check("ShelfSpace, installed here, is listed with its size", own and not own.link and own.size > 0, own and own.size)
-            end
+            local own, link = by_folder["shelfspace.koplugin"], by_folder["samplelink.koplugin"]
+            check("ShelfSpace is listed with its size", own and not own.link and own.size > 0, own and own.size)
+            check("a linked plugin is listed as one, and takes nothing", link and link.link and link.size == 0, link and link.link)
+            check("no restart is needed to begin with", P.plugins.restart == false)
             check("built-in plugins are told from added ones", by_folder["statistics.koplugin"].builtin and not by_folder["samplefonts.koplugin"].builtin)
             check("a plugin that is turned off says so", by_folder["sampleweather.koplugin"].off and not by_folder["samplefonts.koplugin"].off)
             check("the biggest is the sample with the fonts", items[1].folder == "samplefonts.koplugin", items[1].folder)
@@ -317,11 +325,91 @@ function Driver:init()
             local item = setmetatable({
                 path = "/mnt/onboard/.adds/koreader/plugins/samplefonts.koplugin", modified = os.time({ year = 2026, month = 11, day = 3, hour = 9, min = 41 }),
             }, { __index = P.plugins.items[1] })
+            local ffiUtil = require("ffi/util")
+            local real, realpath, koreader_dir = P.plugins.items[1].path, ffiUtil.realpath, P.koreader_dir
+            P.koreader_dir = "/mnt/onboard/.adds/koreader"
+            ffiUtil.realpath = function(path) local r = realpath(path) return r == real and item.path or r end
             P:showPlugin(item)
+            ffiUtil.realpath, P.koreader_dir = realpath, koreader_dir
         end, 1 },
         { "plugins-card", function() end, 1 },
+        { nil, function()
+            closeDialogs()
+            -- The offer to restart is counted, not shown, until the end of the run.
+            state.asked, state.askForRestart = 0, P.askForRestart
+            P.askForRestart = function() state.asked = state.asked + 1 end
+            local words = P.plugins.items[2]
+            for _, p in ipairs(P.plugins.items) do
+                if p.folder == "samplelink.koplugin" then check("a linked plugin cannot be deleted", not require("shelfspace/pluginmanager").canDelete(p)) end
+            end
+            check("the version comes from the plugin", words.version == "0.4.2", words.version)
+            -- As if nothing had ever been turned off, and with a link in the plugin to a folder that has to survive.
+            state.disabled = G_reader_settings:readSetting("plugins_disabled")
+            G_reader_settings:delSetting("plugins_disabled")
+            state.words, state.outside = words.path, root .. "/../outside"
+            lfs.mkdir(state.outside)
+            io.open(state.outside .. "/keep.txt", "w"):close()
+            lfs.link(state.outside, words.path .. "/outside", true)
+            check("the link is in place", lfs.attributes(words.path .. "/outside/keep.txt", "mode") == "file")
+            P:showPlugin(words)
+        end, 1 },
+        { nil, function() G_reader_settings:saveSetting("samplewords_settings", { 1 }) press("Disable plugin") end, 4 },
+        { nil, function()
+            local words
+            for _, p in ipairs(P.plugins.items) do if p.path == state.words then words = p end end
+            check("a plugin disabled here is disabled for KOReader too", words.off and G_reader_settings:readSetting("plugins_disabled").samplewords == true)
+            check("its settings are kept", G_reader_settings:has("samplewords_settings"))
+            check("a restart is offered", state.asked == 1, state.asked)
+            check("and the tab says one is needed", P.plugins.restart == true)
+            P:showPlugin(words)
+        end, 1 },
+        { nil, function() closeDialogs() end, 1 },
+        { "plugins-restart", function() check("the page with the restart line fits", S().dimen.h >= S()[1]:getSize().h, S()[1]:getSize().h) end, 1 },
+        { nil, function() P:showPlugin(P.plugins.items[2]) end, 1 },
+        { nil, function() press("Enable plugin") end, 4 },
+        { nil, function()
+            local words
+            for _, p in ipairs(P.plugins.items) do if p.path == state.words then words = p end end
+            check("and on again", not words.off and G_reader_settings:readSetting("plugins_disabled").samplewords == nil)
+            P:showPlugin(words)
+        end, 1 },
+        { nil, function() press("Delete plugin") end, 1 },
+        { nil, function()
+            local top = UIManager._window_stack[#UIManager._window_stack].widget
+            check("deleting offers its settings, not selected", top._added_widgets and top._added_widgets[1].checked == false)
+            UIManager:close(top)
+            check("cancelling deletes nothing", lfs.attributes(state.words, "mode") == "directory" and G_reader_settings:has("samplewords_settings"))
+            state.askForRestart(P) -- the question itself, as on this computer
+        end, 2 },
+        { "restart-quit", function()
+            local top = UIManager._window_stack[#UIManager._window_stack].widget
+            check("where KOReader can't restart itself it offers to quit", top.ok_text == (Device:canRestart() and "Restart now" or "Quit now"), top.ok_text)
+        end, 1 },
+        { nil, function()
+            UIManager:close(UIManager._window_stack[#UIManager._window_stack].widget)
+            for _, p in ipairs(P.plugins.items) do if p.path == state.words then P:showPlugin(p) end end
+        end, 1 },
+        { nil, function() press("Delete plugin") end, 1 },
+        -- Selected by a tap on it, as a reader does.
+        { nil, function() UIManager._window_stack[#UIManager._window_stack].widget._added_widgets[1]:onTapCheckButton() end, 1 },
+        { "plugins-delete", function() check("it asks before it deletes", lfs.attributes(state.words, "mode") == "directory") end, 1 },
+        { nil, function()
+            local top = UIManager._window_stack[#UIManager._window_stack].widget
+            top.ok_callback()
+            UIManager:close(top)
+        end, 4 },
+        { "plugins-deleted", function()
+            local listed = false
+            for _, p in ipairs(P.plugins.items) do listed = listed or p.path == state.words end
+            check("and its settings", not G_reader_settings:has("samplewords_settings"))
+            check("the plugin is gone from the device", lfs.attributes(state.words, "mode") == nil)
+            check("and from the list, with ShelfSpace still open", not listed and S() and not S().closed and S().tab == "plugins")
+            check("what a link in it led to is still there", lfs.attributes(state.outside .. "/keep.txt", "mode") == "file")
+            check("the other plugins are still there", lfs.attributes(P.plugins.items[1].path, "mode") == "directory" and P.plugins.items[1].folder == "samplefonts.koplugin")
+            check("a restart is needed, but it is not offered again for each one", P.plugins.restart == true and state.asked == 1, state.asked)
+            G_reader_settings:saveSetting("plugins_disabled", state.disabled)
+        end, 1 },
         { "plugins-manager", function()
-            require("pluginloader").show_info = false -- no offer to restart KOReader in the middle of the run
             closeDialogs() P:openPluginManager(P.plugins.items[1])
             local menu = self.ui.menu.menu_container[1] -- without this driver in the picture
             for i = #menu.item_table, 1, -1 do
@@ -335,9 +423,8 @@ function Driver:init()
             local shown = {}
             for i = (menu.page - 1) * menu.perpage + 1, math.min(#menu.item_table, menu.page * menu.perpage) do shown[menu.item_table[i].text] = menu.item_table[i] end
             check("at the list the plugin is in", shown["Font collection"] ~= nil and shown["Weather"] ~= nil)
-            -- Turn one on and delete another there, as KOReader's own buttons do, then close the menu.
+            -- Turn one on there, then close the menu.
             menu:onMenuSelect(shown["Weather"])
-            require("ffi/util").purgeDir(P.plugins.items[2].path)
             menu:closeMenu()
         end, 4 },
         { nil, function()
@@ -345,7 +432,6 @@ function Driver:init()
             for _, p in ipairs(P.plugins.items) do by_folder[p.folder] = p end
             check("closing it goes back to ShelfSpace", S() and not S().closed and S().tab == "plugins")
             check("a plugin turned on there is on here", by_folder["sampleweather.koplugin"] and not by_folder["sampleweather.koplugin"].off)
-            check("a plugin deleted there is gone here", by_folder["samplewords.koplugin"] == nil)
             P:openPluginManager(by_folder["wallabag.koplugin"])
         end, 1 },
         { "plugins-manager-builtin", function()
@@ -472,6 +558,40 @@ function Driver:init()
             check("the badges are counted again after a delete", S().shortcuts and S().shortcuts.large.count == large,
                 S().shortcuts and S().shortcuts.large.count .. " vs " .. large)
         end, 0 },
+        -- Last, ShelfSpace deletes itself. Only a copy inside this run's own folder: never a link, and never an install.
+        { nil, function()
+            S():switchTab("plugins")
+            for _, p in ipairs(P.plugins.items) do if p.folder == "shelfspace.koplugin" then state.own = p end end
+            local work = require("ffi/util").realpath(root .. "/..")
+            assert(state.own and not state.own.link and state.own.path:sub(1, #work + 1) == work .. "/", "not this run's own copy of ShelfSpace")
+            P:showPlugin(state.own)
+        end, 2 },
+        { nil, function() press("Delete plugin") end, 1 },
+        { "own-delete", function() end, 1 },
+        { nil, function()
+            P.askForRestart = state.askForRestart
+            Device.canRestart = function() return true end -- as on an e-reader
+            local top = UIManager._window_stack[#UIManager._window_stack].widget
+            state.screen = S()
+            top.ok_callback()
+            UIManager:close(top)
+        end, 2 },
+        { "own-deleted", function()
+            check("ShelfSpace can delete itself", lfs.attributes(state.own.path, "mode") == nil)
+            check("and closes", state.screen.closed and not P:isShowing())
+            check("the plugins beside it are still there", lfs.attributes(self.path, "mode") == "directory")
+            state.prompt = UIManager._window_stack[#UIManager._window_stack].widget
+            check("it asks to restart", state.prompt.ok_text == "Restart now" and state.prompt.text:find("ShelfSpace was deleted", 1, true), state.prompt.text)
+        end, 1 },
+        { nil, function()
+            UIManager:close(state.prompt) -- "Restart later"
+            P:showOverview()
+        end, 1 },
+        { nil, function()
+            local top = UIManager._window_stack[#UIManager._window_stack].widget
+            check("opening it before the restart asks again and opens nothing", not P:isShowing() and top.text and top.text:find("ShelfSpace was deleted", 1, true))
+            state.prompt = top
+        end, 1 },
     }
     local i = 0
     local function nextStep()
@@ -480,7 +600,7 @@ function Driver:init()
         if not s then
             logger.info(string.format("TESTS %d passed, %d failed", pass, fail))
             logger.info("shotdriver: done")
-            UIManager:quit(0)
+            if state.prompt then state.prompt.ok_callback() else UIManager:quit(0) end -- "Restart now"
             return
         end
         local ok, err = pcall(s[2])

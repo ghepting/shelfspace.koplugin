@@ -2,8 +2,10 @@ local _ = require("gettext")
 local ConfirmBox = require("ui/widget/confirmbox")
 local DataStorage = require("datastorage")
 local Device = require("device")
+local Event = require("ui/event")
 local BookList = require("ui/widget/booklist")
 local ButtonDialog = require("ui/widget/buttondialog")
+local CheckButton = require("ui/widget/checkbutton")
 local InfoMessage = require("ui/widget/infomessage")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
@@ -59,6 +61,10 @@ end
 
 -- ShelfSpace is a submenu under KOReader's Tools menu, where plugins are expected.
 function ShelfSpace:addToMainMenu(menu_items)
+    -- Deleted, its entry stays in KOReader's menu until the restart, but there is nothing behind it.
+    local function unlessDeleted(fn)
+        return function() if self:isDeleted() then self:askForRestart() else fn() end end
+    end
     menu_items.shelfspace = {
         sorting_hint = "tools",
         text = _("ShelfSpace"),
@@ -73,12 +79,12 @@ function ShelfSpace:addToMainMenu(menu_items)
                 end,
                 separator = true,
             },
-            { text = _("About"), callback = function() self:showAbout() end },
+            { text = _("About"), callback = unlessDeleted(function() self:showAbout() end) },
             {
                 text = _("Check for updates"),
-                callback = function() self:checkForUpdates(About.info(self.path).version) end,
+                callback = unlessDeleted(function() self:checkForUpdates(About.info(self.path).version) end),
             },
-            { text = _("Changelog"), callback = function() self:showChangelog() end },
+            { text = _("Changelog"), callback = unlessDeleted(function() self:showChangelog() end) },
         },
     }
 end
@@ -160,47 +166,151 @@ function ShelfSpace:findPlugins(tree, folders, plugin_tree)
     local loader = require("pluginloader")
     local items, size = Plugins.list({ tree, plugin_tree }, folders, Plugins.known(loader, ffiUtil.realpath), Plugins.builtin(loader),
         Plugins.links(folders, lfs, ffiUtil.realpath))
-    Plugins.markOff(items, G_reader_settings:readSetting("plugins_disabled"), G_reader_settings:isTrue("plugins_disable_external"))
-    self.plugins = { items = items, size = size, inside = Plugins.inside(items, self.koreader_dir) }
+    local disabled, no_external = G_reader_settings:readSetting("plugins_disabled"), G_reader_settings:isTrue("plugins_disable_external")
+    Plugins.markOff(items, disabled, no_external)
+    self.plugins = {
+        items = items, size = size, inside = Plugins.inside(items, self.koreader_dir),
+        restart = PluginManager.needsRestart(loader, disabled, no_external, Plugins.builtin(loader), function(path) return lfs.attributes(path, "mode") ~= nil end),
+    }
 end
 
--- The card for one plugin: what it is, what it takes, and where in KOReader it can be turned off or deleted (never here).
+-- The card for one plugin: what it is, what it says about itself and what it takes, with the buttons to disable it and to delete it.
 function ShelfSpace:showPlugin(item)
     local lines = { item.name }
     if item.description then table.insert(lines, item.description) end
-    local facts = {
+    local facts = {}
+    local version, author = item.version and T(_("Version %1"), item.version), item.author and T(_("by %1"), item.author)
+    if version or author then table.insert(facts, version and author and T(_("%1 %2"), version, author) or version or author) end
+    if item.website then table.insert(facts, item.website) end
+    if #facts > 0 then table.insert(lines, table.concat(facts, "\n")) end
+    -- Where it is, from KOReader's own folder on: what comes before is the same for all of them.
+    local above = self.koreader_dir:match("^(.*/)[^/]+$") or ""
+    local place = item.path:sub(1, #self.koreader_dir + 1) == self.koreader_dir .. "/" and item.path:sub(#above + 1) or item.path
+    facts = {
         item.link and T(_("A link to %1, so it takes no space here"), item.link)
             or T(_("%1 · %2"), T(N_("%1 file", "%1 files", item.files), item.files), util.getFriendlySize(item.size)),
-        item.builtin and _("Built-in plugin: comes with KOReader") or _("User plugin: added to KOReader"),
-        T(_("In: %1"), item.path),
+        item.builtin and T(_("Comes with KOReader %1"), require("version"):getShortVersion()) or _("User plugin"),
+        place,
     }
-    if item.modified then table.insert(facts, T(_("Changed: %1"), os.date("%Y-%m-%d %H:%M", item.modified))) end
-    if item.off then table.insert(facts, _("Turned off in KOReader")) end
+    -- Not when it was installed: unpacking a plugin can keep the dates its files had where they were made.
+    if item.modified then table.insert(facts, T(_("Files dated %1"), os.date("%Y-%m-%d", item.modified))) end
+    if item.off then table.insert(facts, _("Disabled in KOReader")) end
     table.insert(lines, table.concat(facts, "\n"))
-    -- Older KOReaders have the list but not this dialog, and so no way to delete one.
-    local can_delete = not item.builtin and require("pluginloader").showPluginDialog ~= nil
-    table.insert(lines, can_delete and _("KOReader's plugin management can turn it off, or delete it: press and hold it there.")
-        or _("KOReader's plugin management can turn it off."))
+    local loader = require("pluginloader")
+    local record = PluginManager.record(loader, item, ffiUtil.realpath)
+    if record and record.enable and PluginManager.canDelete(item) and not loader:getPluginInstance(record.name) then
+        -- Only a plugin that is running can say where its settings are.
+        table.insert(lines, _("Only runs while reading. To delete its settings, open this from a book."))
+    end
     self:showDialog(function()
         local dialog
-        local function act(fn)
-            return function()
+        local function button(text, fn)
+            return { text = text, callback = function()
                 UIManager:close(dialog)
                 fn()
-            end
+            end }
         end
-        dialog = ButtonDialog:new {
-            title = table.concat(lines, "\n\n"), title_align = "center",
-            buttons = {
-                { { text = _("Open plugin management"), callback = act(function() self:openPluginManager(item) end) } },
-                { { text = _("Close"), callback = act(function() end) } },
-            },
-        }
+        -- What KOReader's own dialog for a plugin offers, in its words (which it has translations for).
+        local actions = {}
+        if record then
+            -- With every added plugin kept disabled in KOReader's settings, enabling just one does nothing.
+            if item.builtin or not G_reader_settings:isTrue("plugins_disable_external") then
+                table.insert(actions, button(item.off and _("Enable plugin") or _("Disable plugin"), function() self:setPluginOn(record, item.off) end))
+            end
+            if PluginManager.canDelete(item) then
+                table.insert(actions, button(_("Delete plugin"), function() self:confirmDeletePlugin(item, record) end))
+            end
+        else
+            table.insert(actions, button(_("Open plugin management"), function() self:openPluginManager(item) end))
+        end
+        local buttons = { { button(_("Close"), function() end) } }
+        if #actions > 0 then table.insert(buttons, 1, actions) end
+        dialog = ButtonDialog:new { title = table.concat(lines, "\n\n"), title_align = "center", buttons = buttons }
         return dialog
     end)
 end
 
--- Opens KOReader's plugin manager over ShelfSpace, where `item` is listed. What is turned off or deleted there shows here once it closes.
+-- ShelfSpace's own folder is gone: it was deleted, and what is running is only what KOReader had already loaded.
+function ShelfSpace:isDeleted()
+    return lfs.attributes(self.path, "mode") == nil
+end
+
+-- KOReader's question about the restart that enabling, disabling or deleting a plugin needs. Where it can't start itself again KOReader only says
+-- so; here it can at least quit.
+function ShelfSpace:askForRestart()
+    local can_restart = Device:canRestart()
+    local text = _("This will take effect on next restart.")
+    if self:isDeleted() then text = _("ShelfSpace was deleted.") .. "\n\n" .. text end
+    -- On the next tick: the dialog this follows from is still closing.
+    UIManager:nextTick(function()
+        self:showDialog(function()
+            return ConfirmBox:new {
+                text = text,
+                ok_text = can_restart and _("Restart now") or _("Quit now"),
+                cancel_text = can_restart and _("Restart later") or _("Quit later"),
+                -- KOReader's own way out, which closes the open book first. For a restart that is all; to quit, it has to be told to end too.
+                ok_callback = function()
+                    if self:isShowing() then UIManager:close(self.screen) end
+                    UIManager:broadcastEvent(Event:new(can_restart and "Restart" or "Exit"))
+                    if not can_restart then UIManager:nextTick(function() UIManager:quit() end) end
+                end,
+            }
+        end)
+    end)
+end
+
+-- After a plugin was enabled, disabled or deleted: the list again. The first time KOReader offers to restart, as its own plugin manager does; put
+-- off, the Plugins tab keeps saying that one is needed, so that several can go before one restart.
+function ShelfSpace:pluginsChanged()
+    local loader = require("pluginloader")
+    if self:isDeleted() then
+        -- Nothing to go back to, and no tab left to say it, so this always asks.
+        if self.screen then UIManager:close(self.screen) end
+        return self:askForRestart()
+    end
+    self:rescan(function()
+        if loader.show_info and self.plugins and self.plugins.restart then
+            loader.show_info = false
+            self:askForRestart()
+        end
+    end)
+end
+
+function ShelfSpace:setPluginOn(record, on)
+    PluginManager.setOn(require("pluginloader"), record, on, G_reader_settings)
+    self:pluginsChanged()
+end
+
+-- Asks before deleting a plugin, with a checkbox for its settings when KOReader knows where they are. They are kept unless it is selected.
+function ShelfSpace:confirmDeletePlugin(item, record)
+    local loader = require("pluginloader")
+    local lines = { _("Delete plugin?"), T(_("%1 · %2"), item.name, util.getFriendlySize(item.size)) }
+    if item.path == ffiUtil.realpath(self.path) then table.insert(lines, _("This is ShelfSpace itself. It closes once it is deleted.")) end
+    self:showDialog(function()
+        local settings
+        local box = ConfirmBox:new {
+            text = table.concat(lines, "\n\n"),
+            ok_text = _("Delete"),
+            ok_callback = function()
+                local ok, stuck = PluginManager.delete(item, lfs, os.remove)
+                if not ok then
+                    self:rescan() -- some of it may be gone
+                    UIManager:show(InfoMessage:new { text = _("Failed to delete plugin:") .. "\n" .. stuck })
+                    return
+                end
+                PluginManager.forget(loader, record, G_reader_settings, settings and settings.checked)
+                self:pluginsChanged()
+            end,
+        }
+        if PluginManager.hasSettings(loader, record) then
+            settings = CheckButton:new { text = _("Delete settings"), checked = false, parent = box }
+            box:addWidget(settings)
+        end
+        return box
+    end)
+end
+
+-- For a KOReader too old for the above: opens its plugin manager over ShelfSpace, where `item` is listed. What is disabled or deleted there shows here once it closes.
 function ShelfSpace:openPluginManager(item)
     local function state()
         local out = {}
@@ -222,13 +332,14 @@ function ShelfSpace:openPluginManager(item)
 end
 
 -- Scans again and redraws, behind a message: until it is done there is only half a scan to show.
-function ShelfSpace:rescan()
+function ShelfSpace:rescan(on_done)
     local busy = InfoMessage:new { text = _("Updating…") }
     UIManager:show(busy)
     UIManager:nextTick(function()
         self:scan(function()
             UIManager:close(busy)
             self:refresh()
+            if on_done then on_done() end
         end)
     end)
 end
@@ -441,6 +552,7 @@ end
 
 -- `state` (from openBook) brings back the tab, folder, search, sort and page that were showing.
 function ShelfSpace:showOverview(state)
+    if self:isDeleted() then return self:askForRestart() end
     local usage = util.diskUsage(libraryPath())
     if not usage.total or usage.total == 0 then
         UIManager:show(InfoMessage:new { text = _("Could not read storage usage.") })

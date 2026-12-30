@@ -18,7 +18,8 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/shelfspace-shots.XXXXXX")"
 work="$(cd "$work" && pwd -P)" # macOS temp folders sit behind a symlink (/var is /private/var); KOReader sees the real path, so use it
 mkdir -p "$work/home/plugins" "$work/shots"
 "$repo/tools/screenshots/make-library.sh" "$work"
-ln -s "$repo/shelfspace.koplugin" "$work/home/plugins/shelfspace.koplugin"
+# A copy, as an install is, and never a link to the source: the walkthrough ends by deleting ShelfSpace from inside itself.
+rsync -a --exclude .DS_Store "$repo/shelfspace.koplugin" "$work/home/plugins/"
 cp -R "$repo/tools/screenshots/shotdriver.koplugin" "$work/home/plugins/"
 cat > "$work/home/settings.reader.lua" <<S
 return {
@@ -33,12 +34,19 @@ S
 
 # 632 x 840 points is 1264 x 1680 pixels on a Retina screen (with no window, SDL_VIDEODRIVER=dummy, set EMULATE_READER_W=1264 EMULATE_READER_H=1680 EMULATE_READER_DPI=600 for the same): the Kobo Libra Colour's proportions and the size of the screenshots.
 echo "running ShelfSpace in $bin (about a minute)..."
+code=0
 KO_HOME="$work/home" SHOT_OUT="$work/shots" SHOT_LIBRARY="$work/Books" \
-    EMULATE_READER_W="${EMULATE_READER_W:-632}" EMULATE_READER_H="${EMULATE_READER_H:-840}" EMULATE_READER_DPI="${EMULATE_READER_DPI:-300}" "$bin" > "$work/run.log" 2>&1 || true
+    EMULATE_READER_W="${EMULATE_READER_W:-632}" EMULATE_READER_H="${EMULATE_READER_H:-840}" EMULATE_READER_DPI="${EMULATE_READER_DPI:-300}" "$bin" > "$work/run.log" 2>&1 || code=$?
 
 grep -E "TEST (PASS|FAIL)|TESTS [0-9]+ passed" "$work/run.log" | sed -E 's/^[0-9\/:-]+ //' | grep -E "FAIL|TESTS" || true
 if grep -q "TEST FAIL" "$work/run.log" || ! grep -q "shotdriver: done" "$work/run.log"; then
     echo "run.sh: the walkthrough did not pass; see $work/run.log" >&2
+    exit 1
+fi
+
+# The last thing it does is press "Restart now": 85 is how KOReader asks the script that started it to start it again.
+if [ "$code" != 85 ]; then
+    echo "run.sh: KOReader ended with $code, not with the restart it was asked for" >&2
     exit 1
 fi
 
@@ -75,7 +83,7 @@ koreader-data koreader
 plugins plugins
 plugins-card plugin-card
 plugins-filter plugins-filter
-plugins-manager plugin-management
+plugins-delete plugin-delete
 clear-several clear-several
 formats-readme formats
 menu menu

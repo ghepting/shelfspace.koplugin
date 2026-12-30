@@ -22,7 +22,7 @@ local sp = UI.sp
 local ROW_H = sp(46) -- as the Library's
 
 -- Every KOReader plugin and its size, laid out and worked as the Library is: search, filter and sort it to find the ones you could do
--- without. It is only for looking at, so the rows have no checkbox.
+-- without. They are not selected and deleted here as files are, so the rows have no checkbox: a tap opens the plugin's card.
 return function(screen, th, width)
     local plugin = screen.plugin
     local found = plugin.plugins
@@ -31,8 +31,8 @@ return function(screen, th, width)
     local view = screen.plugin_view
     local items = Plugins.select(found.items, view)
     local gap, vgap, tile = sp(10), sp(5), sp(34)
-    local off_w, size_w = sp(50), sp(92)
-    -- A row is a gap, the tile, a gap, the name, "Off" (or "Link") when it is, the size and a gap.
+    local off_w, size_w = sp(76), sp(92)
+    -- A row is a gap, the tile, a gap, the name, "Disabled" (or "Link") when it is, the size and a gap.
     local name_w = width - tile - off_w - size_w - 3 * gap
 
     local function build(i, row_h)
@@ -43,6 +43,14 @@ return function(screen, th, width)
         local label = item.builtin and "KO" or "USER"
         -- A search also looks at the folder's name, so the row shows what it may have found.
         local under = view.query and UI.text(item.folder, 12, { color = th.muted, max_width = name_w }) or nil
+        local name = UI.text(item.name, 18, { bold = true, color = item.off and th.muted or th.ink, max_width = name_w })
+        -- The version goes after the name when there is room for all of both; the card always has it.
+        if item.version then
+            local version = UI.text(item.version, 13, { color = th.muted })
+            if name:getSize().w + gap + version:getSize().w <= name_w then
+                name = HorizontalGroup:new{ align = "center", name, HorizontalSpan:new{ width = gap }, version }
+            end
+        end
         local row = FrameContainer:new{
             bordersize = 0, padding = 0, margin = 0, radius = sp(8), background = item.builtin and th.tint_koreader or th.tint_plugins,
             HorizontalGroup:new{
@@ -54,8 +62,8 @@ return function(screen, th, width)
                 } },
                 HorizontalSpan:new{ width = gap },
                 LeftContainer:new{ dimen = Geom:new{ w = name_w, h = h },
-                    UI.stack(UI.text(item.name, 18, { bold = true, color = item.off and th.muted or th.ink, max_width = name_w }), under) },
-                RightContainer:new{ dimen = Geom:new{ w = off_w, h = h }, UI.text(item.off and _("Off") or item.link and _("Link") or "", 15, { bold = true, color = th.muted }) },
+                    UI.stack(name, under) },
+                RightContainer:new{ dimen = Geom:new{ w = off_w, h = h }, UI.text(item.off and _("Disabled") or item.link and _("Link") or "", 15, { bold = true, color = th.muted }) },
                 RightContainer:new{ dimen = Geom:new{ w = size_w, h = h }, UI.text(util.getFriendlySize(item.size), 15, { bold = true, color = th.ink }) },
                 HorizontalSpan:new{ width = gap },
             },
@@ -98,14 +106,14 @@ return function(screen, th, width)
     if view.origin then
         add_chip((view.origin == "added" and _("User plugins") or _("Built-in plugins")) .. " ✕", { active = true, on_tap = set({ origin = false }) })
     end
-    if view.off then add_chip(_("Turned off") .. " ✕", { active = true, on_tap = set({ off = false }) }) end
+    if view.off then add_chip(_("Disabled") .. " ✕", { active = true, on_tap = set({ off = false }) }) end
     if #chips == 0 and not view.query then
         local cut = Plugins.shortcuts(found.items)
         if cut.added.count > 0 then
             add_chip(T(_("User plugins · %1"), util.getFriendlySize(cut.added.size)), { fill = th.plugins, size = 14, on_tap = set({ origin = "added" }) })
         end
         if cut.off.count > 0 then
-            add_chip(T(_("Turned off · %1"), util.getFriendlySize(cut.off.size)), { fill = th.danger, size = 14, on_tap = set({ off = true }) })
+            add_chip(T(_("Disabled · %1"), util.getFriendlySize(cut.off.size)), { fill = th.danger, size = 14, on_tap = set({ off = true }) })
         end
     end
     local count = T(N_("%1 plugin", "%1 plugins", #items), #items)
@@ -116,6 +124,10 @@ return function(screen, th, width)
     end
     Controls.addLine(header, width, #chips > 0 and chips or HorizontalSpan:new{ width = 0 },
         UI.text(count, 15, { color = th.muted, max_width = width - 2 * gap }))
+    if found.restart then
+        local ask = UI.chip(th, _("Restart…"), { fill = th.danger, size = 14, on_tap = function() plugin:askForRestart() end })
+        Controls.addLine(header, width, UI.text(_("KOReader needs a restart"), 15, { bold = true, color = th.ink, max_width = width - ask:getSize().w - gap }), ask)
+    end
 
     return {
         header = header, count = #items, row_h = ROW_H, build = build,

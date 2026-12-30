@@ -519,7 +519,7 @@ function ShelfScreen:askPluginFilter()
                 row(_("User plugins"), view.origin == "added", { origin = "added" }),
                 row(_("Built-in plugins"), view.origin == "builtin", { origin = "builtin" }),
                 { { text = _("Status"), enabled = false } },
-                row(_("Turned off"), view.off, { off = not view.off }),
+                row(_("Disabled"), view.off, { off = not view.off }),
                 { { text = _("Clear filters"), callback = function()
                     UIManager:close(dialog)
                     self:setPluginView({ query = false, origin = false, off = false })

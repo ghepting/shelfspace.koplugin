@@ -55,13 +55,17 @@ truncate -s 410m "$H/dictionaries/wiktionary-en.dict"; truncate -s 90m "$H/histo
 # Three plugins of the user's own beside KOReader's, for the Plugins tab. They do nothing; "Weather" is turned off by run.sh's settings.
 mkplugin() {
     mkdir -p "$H/plugins/$1.koplugin"
-    printf 'return { fullname = "%s", description = "%s" }\n' "$2" "$3" > "$H/plugins/$1.koplugin/_meta.lua"
-    printf 'return require("ui/widget/container/widgetcontainer"):extend{ name = "%s" }\n' "$1" > "$H/plugins/$1.koplugin/main.lua"
+    printf 'return { fullname = "%s", description = "%s", %s }\n' "$2" "$3" "${5:-}" > "$H/plugins/$1.koplugin/_meta.lua"
+    printf 'return require("ui/widget/container/widgetcontainer"):extend{ name = "%s", settings_key = %s }\n' "$1" "${6:-nil}" > "$H/plugins/$1.koplugin/main.lua"
     truncate -s "$4" "$H/plugins/$1.koplugin/data.bin"
 }
-mkplugin samplefonts "Font collection" "A sample plugin that carries a lot of fonts." 24m
-mkplugin samplewords "Word games" "A sample plugin with a word list." 6m
+mkplugin samplefonts "Font collection" "A sample plugin that carries a lot of fonts." 24m 'version = "2.1.0", author = "A. Reader", website_url = "https://example.org/font-collection"'
+mkplugin samplewords "Word games" "A sample plugin with a word list." 6m 'version = "0.4.2"' '"samplewords_settings"'
 mkplugin sampleweather "Weather" "A sample plugin that is turned off." 900k
+
+# And one that is a link to a folder kept somewhere else, as a plugin being worked on often is.
+mkplugin samplelink "Work in progress" "A sample plugin that is a link." 300k
+mkdir -p "$W/source"; mv "$H/plugins/samplelink.koplugin" "$W/source/"; ln -s "$W/source/samplelink.koplugin" "$H/plugins/samplelink.koplugin"
 
 # A fixed modification time on every file and folder, so the "Changed" line on a card is the same on every run.
 find "$B" -exec touch -t 202607011200 {} +
