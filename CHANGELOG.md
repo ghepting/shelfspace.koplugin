@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.1](https://github.com/ghepting/shelfspace.koplugin/compare/v0.17.0...v0.17.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* stray lines through the ShelfSpace logo ([#119](https://github.com/ghepting/shelfspace.koplugin/issues/119)) ([33adf03](https://github.com/ghepting/shelfspace.koplugin/commit/33adf0312c2abba5ea2c167caf3436efb7e3180c))
+
 ## [0.17.0](https://github.com/ghepting/shelfspace.koplugin/compare/v0.16.0...v0.17.0) (2026-12-30)
 
 
