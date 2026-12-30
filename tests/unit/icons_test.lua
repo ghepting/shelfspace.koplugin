@@ -14,8 +14,8 @@ end)
 
 T.test("the ShelfSpace mark is books on a shelf and one long empty slot", function()
     local svg = Icons.svg("shelfspace", "000000")
-    T.eq(select(2, svg:gsub("stroke%-dasharray", "")), 1) -- the empty slot
-    T.eq(select(2, svg:gsub("<rect", "")), 1 + 1 + 3 * 3 + 1) -- tile, shelf, three books with two bands each, the empty slot
+    assert(select(2, svg:gsub('stroke%-width="3"', "")) > 10, "no empty slot") -- a line for each of its dashes
+    T.eq(select(2, svg:gsub("<rect", "")), 1 + 1 + 3 * 3) -- the tile, the shelf, and three books with two bands each
 end)
 
 T.test("the library icon is a stack of three banded books", function()
@@ -51,12 +51,20 @@ T.test("the README logos are the generated ones: coup de grâce for light pages,
     end
 end)
 
+T.test("no icon drawn in the app leaves dashes to KOReader's SVG renderer, which draws stray lines with them", function()
+    for _, name in ipairs({ "shelfspace", "donut", "library" }) do
+        local svg = Icons.svg(name, "2a363b", nil, { named = true })
+        assert(not svg:find("dasharray", 1, true), name .. " has a stroke-dasharray")
+        assert(not svg:find("nan", 1, true) and not svg:find("inf", 1, true), name .. " has a broken number")
+    end
+end)
+
 T.test("a bare icon has no canvas and no tile, so it can sit over a native tile", function()
     local svg = Icons.svg("shelfspace", "2a363b", nil, { bg = "f4f2ed", named = true, bare = true })
     assert(not svg:find('width="154.6"', 1, true), "tile in a bare icon")
     assert(not svg:find("#f4f2ed", 1, true), "canvas in a bare icon")
     assert(svg:find('fill="#ffffff"', 1, true), "no glyph")
-    assert(svg:find("stroke-dasharray", 1, true), "no empty slot")
+    assert(svg:find('stroke-width="3"', 1, true), "no empty slot")
 end)
 
 T.test("every sort category has an icon in both directions, on an opaque background, and the directions differ", function()
@@ -119,8 +127,8 @@ T.test("the mark sits higher when it has a name under it, and the name is centre
     assert(Icons.svg("shelfspace", "000000"):find("translate(4 -9)", 1, true), "icon not centred by weight")
     local named = Icons.svg("shelfspace", "000000", nil, { named = true })
     assert(named:find("translate(0 -13)", 1, true), "mark not raised over the name")
-    assert(named:find('<path d="M', 1, true) and not named:find("<text", 1, true), "name is not outlines")
-    assert(not Icons.svg("shelfspace", "000000"):find('<path d="M', 1, true), "the in-app icon should be the mark alone")
+    assert(named:find('<path d="M53.5 158.2', 1, true) and not named:find("<text", 1, true), "name is not outlines")
+    assert(not Icons.svg("shelfspace", "000000"):find('<path d="M53.5 158.2', 1, true), "the in-app icon should be the mark alone")
 end)
 
 T.test("KOReader's own logo is recoloured, white left alone", function()

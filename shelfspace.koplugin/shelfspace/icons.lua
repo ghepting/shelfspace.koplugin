@@ -24,6 +24,58 @@ local function rect(x, y, w, h, rx, fill)
     return string.format('<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="%.1f" fill="%s"/>', x, y, w, h, rx, fill)
 end
 
+-- A dashed outline (dashes of 7 with gaps of 5, 3 thick), each dash a line of its own. Not a stroke-dasharray: KOReader's SVG renderer
+-- (NanoSVG) draws those with whatever was in memory, so now and then a stray line ran across the icon.
+-- `segments` follow each other: { x0, y0, x1, y1 } is a line, { cx = , cy = , r = , from = , to = } an arc (angles in radians, clockwise from the right).
+local function dashed(segments, color)
+    local ON, OFF, out, d = 7, 5, {}, {}
+    local drawing, left = true, ON
+    local function flush()
+        if #d > 1 then
+            out[#out + 1] = string.format('<path d="%s" fill="none" stroke="%s" stroke-width="3"/>', table.concat(d, " "), color)
+        end
+        d = {}
+    end
+    for _, s in ipairs(segments) do
+        local length = s.r and math.abs(s.to - s.from) * s.r or math.sqrt((s[3] - s[1]) ^ 2 + (s[4] - s[2]) ^ 2)
+        local function at(pos)
+            local f = pos / length
+            if not s.r then return s[1] + (s[3] - s[1]) * f, s[2] + (s[4] - s[2]) * f end
+            local a = s.from + (s.to - s.from) * f
+            return s.cx + s.r * math.cos(a), s.cy + s.r * math.sin(a)
+        end
+        local pos = 0
+        while length - pos > 0.01 do
+            local step = math.min(left, length - pos)
+            if drawing then
+                if #d == 0 then d[1] = string.format("M%.2f %.2f", at(pos)) end
+                local x, y = at(pos + step)
+                d[#d + 1] = s.r and string.format("A%.2f %.2f 0 0 %d %.2f %.2f", s.r, s.r, s.to > s.from and 1 or 0, x, y)
+                    or string.format("L%.2f %.2f", x, y)
+            end
+            pos, left = pos + step, left - step
+            if left < 0.01 then
+                flush()
+                drawing = not drawing
+                left = drawing and ON or OFF
+            end
+        end
+    end
+    flush()
+    return table.concat(out)
+end
+
+-- The outline of a rectangle with rounded corners, for dashed(), from its top left and clockwise.
+local function outline(x, y, w, h, r)
+    local right, bottom, q = x + w, y + h, math.pi / 2
+    return {
+        { x + r, y, right - r, y }, { cx = right - r, cy = y + r, r = r, from = -q, to = 0 },
+        { right, y + r, right, bottom - r }, { cx = right - r, cy = bottom - r, r = r, from = 0, to = q },
+        { right - r, bottom, x + r, bottom }, { cx = x + r, cy = bottom - r, r = r, from = q, to = 2 * q },
+        { x, bottom - r, x, y + r }, { cx = x + r, cy = y + r, r = r, from = 2 * q, to = 3 * q },
+    }
+end
+
 local GLYPHS = {
     -- The ShelfSpace mark: a shelf used as a usage bar. Books stand on the left (what is used) and
     -- one long slot, drawn as a dashed outline, is left empty on the right (what is free). It is also
@@ -38,8 +90,7 @@ local GLYPHS = {
             out[#out + 1] = rect(x, top + 9, 17, 3.5, 0, "#" .. tile)
             out[#out + 1] = rect(x, base - 14, 17, 3.5, 0, "#" .. tile)
         end
-        out[#out + 1] = string.format('<rect x="111.1" y="71.5" width="35" height="%d" rx="3.5" fill="none" stroke="%s" '
-            .. 'stroke-width="3" stroke-dasharray="7 5"/>', base - 70 - 3, glyph)
+        out[#out + 1] = dashed(outline(111.1, 71.5, 35, base - 70 - 3, 3.5), glyph)
         -- The default places the mark by weight, not by its bounding box: the shelf and books carry the ink
         -- low and to the left (the empty slot is only an outline), so it is raised 9 and moved right 4.
         -- With a name under it (the logo) it is raised 13 instead, and not shifted.
@@ -68,7 +119,16 @@ local GLYPHS = {
         for _, s in ipairs({ { 0, 0.16 }, { 0.16, 0.27 }, { 0.27, 0.62 } }) do
             out[#out + 1] = sector(s[1] + gap, s[2] - gap, 'fill="' .. glyph .. '"')
         end
-        out[#out + 1] = sector(0.62 + gap, 1 - gap, 'fill="none" stroke="' .. glyph .. '" stroke-width="3" stroke-dasharray="7 5"')
+        local f0, f1 = 0.62 + gap, 1 - gap
+        local a0, a1 = f0 * 2 * math.pi - math.pi / 2, f1 * 2 * math.pi - math.pi / 2
+        local x1, y1 = pt(r_out, f1)
+        local x2, y2 = pt(r_in, f1)
+        local x3, y3 = pt(r_in, f0)
+        local x0, y0 = pt(r_out, f0)
+        out[#out + 1] = dashed({
+            { cx = CENTER_X, cy = CENTER_Y, r = r_out, from = a0, to = a1 }, { x1, y1, x2, y2 },
+            { cx = CENTER_X, cy = CENTER_Y, r = r_in, from = a1, to = a0 }, { x3, y3, x0, y0 },
+        }, glyph)
         return table.concat(out)
     end,
     -- Three books lying in a stack, a band near each end of every spine: the Library.
