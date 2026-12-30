@@ -59,6 +59,19 @@ T.test("KOReader's own name for a plugin is used, whether it is on or off", func
     T.eq(items[1].description, "Browse")
 end)
 
+T.test("a plugin's version, author and website are used when it gives them, tidied to one line", function()
+    local function about(meta)
+        meta.path = "p1"
+        return (Plugins.list({ own }, { P }, Plugins.known({ enabled_plugins = { meta } }, function() return P .. "/opds.koplugin" end), {}))[1]
+    end
+    local item = about({ fullname = "A", version = " 2026.09-1\n", author = "Some\n One", website_url = "https://example.org/a/", repository_url = "https://example.org/b.git" })
+    T.eq(item.version, "2026.09-1") T.eq(item.author, "Some One") T.eq(item.website, "example.org/a")
+    item = about({ fullname = "A", version = 3, author = "", repository_url = "https://example.org/b.git" })
+    T.eq(item.version, "3") T.eq(item.author, nil) T.eq(item.website, "example.org/b")
+    item = about({ fullname = "A", version = { 1 }, author = false, website_url = "not an address" })
+    T.eq(item.version, nil) T.eq(item.author, nil) T.eq(item.website, nil)
+end)
+
 T.test("what is turned off comes from KOReader's settings", function()
     local items = Plugins.list({ own }, { P }, {}, { opds = true })
     local function off() return tostring(items[1].off) .. " " .. tostring(items[2].off) end

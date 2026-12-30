@@ -1,4 +1,4 @@
--- KOReader's plugins and how much space each takes. Only for looking at: ShelfSpace never deletes a plugin.
+-- KOReader's plugins and how much space each takes. Turning one off and deleting it are in pluginmanager.lua.
 local Search = require("shelfspace/search")
 local Stats = require("shelfspace/stats")
 
@@ -56,13 +56,33 @@ function Plugins.folders(extra, data_dir, realpath)
     return out
 end
 
--- What KOReader knows of the plugins it found when it started: real path -> { fullname, description }. `loader` is its PluginLoader.
+-- A detail a plugin gives about itself, as one line of text; nil when it is missing, empty or not text.
+local function line(value)
+    if type(value) == "number" then value = tostring(value) end
+    if type(value) ~= "string" then return nil end
+    value = value:gsub("%s+", " "):match("^ ?(.-) ?$")
+    return value ~= "" and value or nil
+end
+
+-- A web address without what nobody needs to read ("https://", a ".git" or a slash at the end); nil when it is not one.
+local function address(value)
+    local rest = (line(value) or ""):match("^https?://(%S+)$")
+    return rest and (rest:gsub("/$", ""):gsub("%.git$", "")) or nil
+end
+
+-- What KOReader knows of the plugins it found when it started: real path -> { fullname, description, version, author, website }, the last three
+-- only for the plugins that give them in their _meta.lua. `loader` is its PluginLoader.
 function Plugins.known(loader, realpath)
     local out = {}
     local function add(list)
         for _, p in ipairs(list or {}) do
             local real = p.path and realpath(p.path)
-            if real then out[real] = { fullname = p.fullname, description = p.description } end
+            if real then 
+                out[real] = {
+                    fullname = p.fullname, description = p.description, version = line(p.version), author = line(p.author),
+                    website = address(p.website_url) or address(p.repository_url),
+                }
+             end
         end
     end
     add(loader.enabled_plugins)
@@ -126,7 +146,7 @@ function Plugins.list(trees, folders, known, builtin, links)
                             folder = e.name, path = e.path, size = e.size,
                             files = Stats.summarize(tree, e.path).files,
                             modified = lastChanged(tree, e.path) or e.modified,
-                            description = about.description,
+                            description = about.description, version = about.version, author = about.author, website = about.website,
                             builtin = builtin[e.name:sub(1, -#SUFFIX - 1)] or false,
                         })
                         total = total + e.size
@@ -140,7 +160,8 @@ function Plugins.list(trees, folders, known, builtin, links)
         local about, name = known[l.target] or {}, l.name:sub(1, -#SUFFIX - 1)
         table.insert(items, {
             name = about.fullname or name, folder = l.name, path = l.path, size = 0, files = 0, link = l.target,
-            description = about.description, builtin = builtin[name] or false,
+            description = about.description, version = about.version, author = about.author, website = about.website,
+            builtin = builtin[name] or false,
         })
     end
     Search.sort(items, "size", true)

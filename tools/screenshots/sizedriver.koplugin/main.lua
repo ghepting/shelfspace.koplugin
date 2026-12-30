@@ -101,6 +101,27 @@ function Driver:init()
         { function() shot("library") end, 1 },
         { function() S():switchTab("plugins") end, 2 },
         { function() shot("plugins") end, 1 },
+        -- The tallest card there is: every button, and the most a plugin can say about itself.
+        { function()
+            local P = S().plugin
+            for _, p in ipairs(P.plugins.items) do
+                if p.folder == "samplewords.koplugin" then
+                    P:showPlugin(setmetatable({ author = "A. Reader", website = "github.com/someone/samplewords.koplugin" }, { __index = p }))
+                end
+            end
+        end, 1 },
+        { function()
+            shot("plugin-card")
+            local card = S().plugin.popup
+            local h = card.movable and card.movable.dimen and card.movable.dimen.h or card:getSize().h
+            if h > S().dimen.h then failed = failed + 1 logger.info("SIZE FAIL plugin-card: the card is " .. h .. " px of " .. S().dimen.h) end
+            -- Every button in sight, not only by scrolling: KOReader scrolls the buttons of a dialog that is too tall.
+            if card.cropping_widget then failed = failed + 1 logger.info("SIZE FAIL plugin-card: its buttons have to be scrolled") end
+            UIManager:close(card)
+        end, 1 },
+        { function() S().plugin.plugins.restart = true S():setPluginView({ origin = "added", off = true }) end, 2 },
+        { function() shot("plugins-restart") end, 1 },
+        { function() S().plugin.plugins.restart = false S():setPluginView({ origin = false, off = false }) end, 2 },
         { function() S():switchTab("koreader") end, 2 },
         { function() shot("koreader") end, 1 },
         { function() S():toggleKey(require("shelfspace/cleanup").targets(P.tree, P.koreader_dir, false, P.root)[1].title) end, 2 },
